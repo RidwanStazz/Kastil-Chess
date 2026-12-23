@@ -1,0 +1,6 @@
+{
+  "name": "Kastil Chess",
+  "description": "Game catur kompetitif modern 2 pemain (Pass & Play) dengan validasi aturan lengkap, animasi benturan 2D, dan efek suara prosedural.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
