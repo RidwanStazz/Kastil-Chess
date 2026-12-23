@@ -8,6 +8,9 @@ const ALLOWED_TIME_CONTROLS = new Set([0, 60, 180, 300, 600]);
 const DEFAULT_TIME_CONTROL_SEC = 300;
 const ALLOWED_EMOTES = new Set(['😂', '🔥', '😱', '👏', 'GG!', 'Waduh!', 'Oops!']);
 const EMOTE_COOLDOWN_MS = 2000;
+const CHAT_COOLDOWN_MS = 1000;
+const CHAT_MAX_LENGTH = 200;
+const CHAT_FETCH_LIMIT = 50;
 const TIMEOUT_TOLERANCE_MS = 500;
 
 interface RoomRow {
@@ -53,6 +56,15 @@ interface RoomMeta {
 
 interface RoomWithMeta extends RoomRow {
   meta: RoomMeta;
+}
+
+interface RoomMessageRow {
+  id: string;
+  room_code: string;
+  sender_id: string;
+  sender_name: string;
+  text: string;
+  created_at: number;
 }
 
 function generateCode(): string {
@@ -144,6 +156,7 @@ function parseMetaJson(raw: string | null | undefined): RoomMeta {
 }
 
 let roomMetaTableReady = false;
+let roomMessagesTableReady = false;
 
 async function ensureRoomMetaTable(db: Env['DB']): Promise<void> {
   if (roomMetaTableReady) return;
@@ -156,6 +169,67 @@ async function ensureRoomMetaTable(db: Env['DB']): Promise<void> {
     )
     .run();
   roomMetaTableReady = true;
+}
+
+async function ensureRoomMessagesTable(db: Env['DB']): Promise<void> {
+  if (roomMessagesTableReady) return;
+  await db
+    .prepare(
+      `CREATE TABLE IF NOT EXISTS room_messages (
+         id TEXT PRIMARY KEY,
+         room_code TEXT NOT NULL,
+         sender_id TEXT NOT NULL,
+         sender_name TEXT NOT NULL,
+         text TEXT NOT NULL,
+         created_at INTEGER NOT NULL
+       )`
+    )
+    .run();
+  await db
+    .prepare(
+      'CREATE INDEX IF NOT EXISTS idx_room_messages_room_created ON room_messages(room_code, created_at)'
+    )
+    .run();
+  roomMessagesTableReady = true;
+}
+
+function sanitizeChatText(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const cleaned = raw
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '')
+    .trim();
+  if (!cleaned) return null;
+  return cleaned.slice(0, CHAT_MAX_LENGTH);
+}
+
+function normalizeMessageId(raw: unknown): string {
+  if (typeof raw === 'string') {
+    const clean = raw.trim().replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64);
+    if (clean.length >= 6) return clean;
+  }
+  return crypto.randomUUID();
+}
+
+async function getRecentRoomMessages(
+  db: Env['DB'],
+  roomCode: string
+): Promise<RoomMessageRow[]> {
+  await ensureRoomMessagesTable(db);
+  const res = await db
+    .prepare(
+      `SELECT id, room_code, sender_id, sender_name, text, created_at
+       FROM (
+         SELECT id, room_code, sender_id, sender_name, text, created_at
+         FROM room_messages
+         WHERE room_code = ?1
+         ORDER BY created_at DESC
+         LIMIT ?2
+       )
+       ORDER BY created_at ASC`
+    )
+    .bind(roomCode, CHAT_FETCH_LIMIT)
+    .all<RoomMessageRow>();
+  return res.results ?? [];
 }
 
 async function getRoomMeta(db: Env['DB'], roomCode: string): Promise<RoomMeta> {
@@ -349,7 +423,8 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
     return jsonResponse({ ok: false, error: 'Room tidak ditemukan.' }, 404);
   }
 
-  return jsonResponse({ ok: true, room });
+  const messages = await getRecentRoomMessages(env.DB, code);
+  return jsonResponse({ ok: true, room, messages });
 };
 
 export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
@@ -826,6 +901,81 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
 
     const updated = await getRoomWithMeta(env.DB, code);
     return jsonResponse({ ok: true, room: updated });
+  }
+
+  if (action === 'send_chat') {
+    const code = normalizeCode(body.roomCode ?? body.room_code ?? body.code);
+    const text = sanitizeChatText(body.text);
+    if (!code) {
+      return jsonResponse({ ok: false, error: 'Kode room tidak valid.' }, 400);
+    }
+    if (!text) {
+      return jsonResponse({ ok: false, error: 'Pesan tidak boleh kosong.' }, 400);
+    }
+
+    const room = await getRoomWithMeta(env.DB, code);
+    if (!room) {
+      return jsonResponse({ ok: false, error: 'Room tidak ditemukan.' }, 404);
+    }
+    if (room.host_id !== user.id && room.guest_id !== user.id) {
+      return jsonResponse({ ok: false, error: 'Kamu bukan pemain dalam room ini.' }, 403);
+    }
+
+    await ensureRoomMessagesTable(env.DB);
+    const msgId = normalizeMessageId(body.id);
+
+    const existingMsg = await env.DB.prepare(
+      'SELECT id, room_code, sender_id, sender_name, text, created_at FROM room_messages WHERE id = ?1'
+    )
+      .bind(msgId)
+      .first<RoomMessageRow>();
+
+    if (existingMsg && existingMsg.room_code === code && existingMsg.sender_id === user.id) {
+      const messages = await getRecentRoomMessages(env.DB, code);
+      return jsonResponse({ ok: true, message: existingMsg, messages });
+    }
+
+    const lastBySender = await env.DB.prepare(
+      'SELECT created_at FROM room_messages WHERE room_code = ?1 AND sender_id = ?2 ORDER BY created_at DESC LIMIT 1'
+    )
+      .bind(code, user.id)
+      .first<{ created_at: number }>();
+
+    if (lastBySender && nowMs - lastBySender.created_at < CHAT_COOLDOWN_MS) {
+      return jsonResponse(
+        { ok: false, error: 'Tunggu sebentar sebelum mengirim pesan lagi.' },
+        429
+      );
+    }
+
+    const safeSenderName =
+      typeof user.display_name === 'string' && user.display_name.trim()
+        ? user.display_name.trim().slice(0, 48)
+        : 'Player';
+
+    await env.DB.prepare(
+      `INSERT OR IGNORE INTO room_messages (id, room_code, sender_id, sender_name, text, created_at)
+       VALUES (?1, ?2, ?3, ?4, ?5, ?6)`
+    )
+      .bind(msgId, code, user.id, safeSenderName, text, nowMs)
+      .run();
+
+    const saved =
+      (await env.DB.prepare(
+        'SELECT id, room_code, sender_id, sender_name, text, created_at FROM room_messages WHERE id = ?1'
+      )
+        .bind(msgId)
+        .first<RoomMessageRow>()) ?? {
+        id: msgId,
+        room_code: code,
+        sender_id: user.id,
+        sender_name: safeSenderName,
+        text,
+        created_at: nowMs,
+      };
+
+    const messages = await getRecentRoomMessages(env.DB, code);
+    return jsonResponse({ ok: true, message: saved, messages }, 201);
   }
 
   if (action === 'resign' || action === 'cancel') {

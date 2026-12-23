@@ -1,17 +1,22 @@
 import { Chess, type Square } from 'chess.js';
 import { aiWorkerClient } from '../game/aiWorkerClient';
 import {
+  CHAT_MAX_MESSAGES,
   createDefaultRoomMeta,
   DEFAULT_TIME_CONTROL_SEC,
   generateRoomCode,
   INITIAL_CHESS_FEN,
   isValidEmoteContent,
   isValidRoomCode,
+  mergeRoomChatMessages,
+  normalizeRoomChatMessage,
   normalizeRoomCode,
   normalizeRoomMeta,
   normalizeRoomRecord,
   normalizeTimeControlSec,
   resolveHostColor,
+  sanitizeChatText,
+  SIMULATED_CHAT_REPLIES,
 } from '../game/multiplayerLogic';
 import { resolveUnauthorizedAction } from '../game/accountLogic';
 import {
@@ -28,11 +33,13 @@ import type {
   MultiplayerRoom,
   OpenRoomsResult,
   RoomApiResult,
+  RoomChatMessage,
   RoomLastMove,
   TimeControlSec,
 } from '../types/multiplayer';
 
 const LOCAL_ROOMS_STORAGE_KEY = 'kastil_chess_local_rooms_v1';
+const LOCAL_CHAT_STORAGE_KEY = 'kastil_chess_local_chat_v1';
 const BROADCAST_CHANNEL_NAME = 'kastil_chess_mp';
 const MAX_STORED_ROOMS = 25;
 
@@ -84,6 +91,16 @@ function broadcastRoomUpdate(room: MultiplayerRoom): void {
   }
 }
 
+function broadcastChatUpdate(roomCode: string, messages: RoomChatMessage[]): void {
+  const ch = getBroadcastChannel();
+  if (!ch) return;
+  try {
+    ch.postMessage({ type: 'room_chat_updated', roomCode, messages });
+  } catch {
+    // Ignore channel errors inside restricted WebViews
+  }
+}
+
 export function subscribeRoomBroadcast(
   onUpdate: (room: MultiplayerRoom) => void
 ): () => void {
@@ -99,6 +116,90 @@ export function subscribeRoomBroadcast(
   };
   ch.addEventListener('message', handler);
   return () => ch.removeEventListener('message', handler);
+}
+
+export function subscribeRoomChatBroadcast(
+  onChatUpdate: (roomCode: string, messages: RoomChatMessage[]) => void
+): () => void {
+  const ch = getBroadcastChannel();
+  if (!ch) return () => {};
+  const handler = (
+    event: MessageEvent<{ type?: string; roomCode?: unknown; messages?: unknown }>
+  ) => {
+    if (event.data?.type === 'room_chat_updated' && typeof event.data.roomCode === 'string') {
+      const code = normalizeRoomCode(event.data.roomCode);
+      if (!isValidRoomCode(code) || !Array.isArray(event.data.messages)) return;
+      const list = event.data.messages
+        .map((item) => normalizeRoomChatMessage(item))
+        .filter((m): m is RoomChatMessage => m !== null);
+      onChatUpdate(code, list);
+    }
+  };
+  ch.addEventListener('message', handler);
+  return () => ch.removeEventListener('message', handler);
+}
+
+function loadLocalChatMap(): Record<string, RoomChatMessage[]> {
+  if (typeof window === 'undefined') return {};
+  try {
+    const raw = window.localStorage.getItem(LOCAL_CHAT_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    const out: Record<string, RoomChatMessage[]> = {};
+    for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+      const code = normalizeRoomCode(k);
+      if (!isValidRoomCode(code) || !Array.isArray(v)) continue;
+      out[code] = mergeRoomChatMessages(
+        [],
+        v
+          .map((item) => normalizeRoomChatMessage(item))
+          .filter((m): m is RoomChatMessage => m !== null)
+      );
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+function saveLocalChatMap(map: Record<string, RoomChatMessage[]>): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const entries = Object.entries(map)
+      .sort((a, b) => {
+        const lastA = a[1][a[1].length - 1]?.createdAt ?? 0;
+        const lastB = b[1][b[1].length - 1]?.createdAt ?? 0;
+        return lastB - lastA;
+      })
+      .slice(0, MAX_STORED_ROOMS);
+    window.localStorage.setItem(
+      LOCAL_CHAT_STORAGE_KEY,
+      JSON.stringify(Object.fromEntries(entries))
+    );
+  } catch {
+    // Ignore storage quota issues
+  }
+}
+
+export function getLocalRoomChatMessages(roomCode: string): RoomChatMessage[] {
+  const code = normalizeRoomCode(roomCode);
+  if (!isValidRoomCode(code)) return [];
+  const map = loadLocalChatMap();
+  return map[code] ?? [];
+}
+
+function appendLocalRoomChatMessage(
+  roomCode: string,
+  msg: RoomChatMessage
+): RoomChatMessage[] {
+  const code = normalizeRoomCode(roomCode);
+  const map = loadLocalChatMap();
+  const next = mergeRoomChatMessages(map[code] ?? [], [msg], CHAT_MAX_MESSAGES);
+  map[code] = next;
+  saveLocalChatMap(map);
+  broadcastChatUpdate(code, next);
+  return next;
 }
 
 function loadLocalRooms(): MultiplayerRoom[] {
@@ -146,6 +247,8 @@ interface RoomCloudPayload extends Record<string, unknown> {
   error?: string;
   room?: unknown;
   rematchRoom?: unknown;
+  message?: unknown;
+  messages?: unknown[];
 }
 
 async function runAuthenticatedRoomRequest(
@@ -229,10 +332,12 @@ export async function fetchRoomByCode(codeRaw: string): Promise<RoomApiResult> {
     };
   }
 
-  const cloud = await apiRequest<{ ok: boolean; error?: string; room?: unknown }>(
-    `/api/rooms?code=${encodeURIComponent(code)}`,
-    { method: 'GET' }
-  );
+  const cloud = await apiRequest<{
+    ok: boolean;
+    error?: string;
+    room?: unknown;
+    messages?: unknown[];
+  }>(`/api/rooms?code=${encodeURIComponent(code)}`, { method: 'GET' });
 
   if (cloud.reachable && cloud.data) {
     if (!cloud.data.ok) {
@@ -246,14 +351,23 @@ export async function fetchRoomByCode(codeRaw: string): Promise<RoomApiResult> {
     if (!room) {
       return { ok: false, error: 'Data room tidak valid.', connectionMode: 'cloud' };
     }
-    return { ok: true, connectionMode: 'cloud', room };
+    const messages = Array.isArray(cloud.data.messages)
+      ? mergeRoomChatMessages(
+          [],
+          cloud.data.messages
+            .map((m) => normalizeRoomChatMessage(m))
+            .filter((m): m is RoomChatMessage => m !== null)
+        )
+      : [];
+    return { ok: true, connectionMode: 'cloud', room, messages };
   }
 
   const local = loadLocalRooms().find((r) => r.roomCode === code) ?? null;
   if (!local) {
     return { ok: false, error: 'Room tidak ditemukan di lokal.', connectionMode: 'local' };
   }
-  return { ok: true, connectionMode: 'local', room: local };
+  const messages = getLocalRoomChatMessages(code);
+  return { ok: true, connectionMode: 'local', room: local, messages };
 }
 
 export async function createRoom(
@@ -1003,6 +1117,121 @@ export function simulateFriendEmote(
     },
   };
   return upsertLocalRoom(updated);
+}
+
+export async function sendRoomChat(
+  roomCode: string,
+  senderId: string,
+  senderName: string,
+  textRaw: string,
+  clientMessageId?: string
+): Promise<RoomApiResult> {
+  const code = normalizeRoomCode(roomCode);
+  const cleanText = sanitizeChatText(textRaw);
+  if (!isValidRoomCode(code) || !cleanText) {
+    return {
+      ok: false,
+      error: 'Pesan tidak valid.',
+      connectionMode: getConnectionMode(),
+    };
+  }
+
+  const msgId =
+    clientMessageId && clientMessageId.trim().length >= 6
+      ? clientMessageId.trim().slice(0, 64)
+      : `msg_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`;
+
+  const { cloud, unauthorized, guestRefreshedProfile } = await runAuthenticatedRoomRequest({
+    action: 'send_chat',
+    roomCode: code,
+    text: cleanText,
+    id: msgId,
+  });
+
+  if (unauthorized) {
+    return {
+      ok: false,
+      unauthorized: true,
+      status: 401,
+      error: cloud.data?.error || 'Sesi login berakhir, silakan masuk kembali.',
+      connectionMode: 'cloud',
+      guestRefreshedProfile,
+    };
+  }
+
+  if (cloud.reachable && cloud.data) {
+    if (!cloud.data.ok) {
+      return {
+        ok: false,
+        status: cloud.status,
+        error: cloud.data.error || 'Gagal mengirim pesan.',
+        connectionMode: 'cloud',
+        guestRefreshedProfile,
+      };
+    }
+    const message = normalizeRoomChatMessage(cloud.data.message) ?? undefined;
+    const messages = Array.isArray(cloud.data.messages)
+      ? mergeRoomChatMessages(
+          [],
+          cloud.data.messages
+            .map((m) => normalizeRoomChatMessage(m))
+            .filter((m): m is RoomChatMessage => m !== null)
+        )
+      : message
+        ? [message]
+        : undefined;
+    return {
+      ok: true,
+      connectionMode: 'cloud',
+      message,
+      messages,
+      guestRefreshedProfile,
+    };
+  }
+
+  const existing = loadLocalRooms().find((r) => r.roomCode === code);
+  if (!existing) {
+    return { ok: false, error: 'Room tidak ditemukan.', connectionMode: 'local' };
+  }
+
+  const localMsg: RoomChatMessage = {
+    id: msgId,
+    roomCode: code,
+    senderId,
+    senderName: senderName.trim().slice(0, 48) || 'Player',
+    text: cleanText,
+    createdAt: Date.now(),
+  };
+  const messages = appendLocalRoomChatMessage(code, localMsg);
+  return {
+    ok: true,
+    connectionMode: 'local',
+    message: localMsg,
+    messages,
+  };
+}
+
+export function simulateFriendChatReply(
+  roomCode: string,
+  lang: 'id' | 'en' = 'id'
+): { message: RoomChatMessage; messages: RoomChatMessage[] } | null {
+  const code = normalizeRoomCode(roomCode);
+  const existing = loadLocalRooms().find((r) => r.roomCode === code);
+  if (!existing || !existing.isSimulated || !existing.guestId) return null;
+
+  const pool = SIMULATED_CHAT_REPLIES[lang === 'en' ? 'en' : 'id'];
+  const replyText = pool[Math.floor(Math.random() * pool.length)];
+  const nowMs = Date.now();
+  const msg: RoomChatMessage = {
+    id: `sim_${nowMs}_${Math.random().toString(36).slice(2, 8)}`,
+    roomCode: code,
+    senderId: existing.guestId,
+    senderName: existing.guestName || 'Lawan',
+    text: replyText,
+    createdAt: nowMs,
+  };
+  const messages = appendLocalRoomChatMessage(code, msg);
+  return { message: msg, messages };
 }
 
 /**

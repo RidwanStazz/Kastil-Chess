@@ -19,6 +19,7 @@ import { CampaignSelect } from './components/CampaignSelect';
 import { ChessBoard } from './components/ChessBoard';
 import { ConfirmGlassModal } from './components/ConfirmGlassModal';
 import { GameOverModal } from './components/GameOverModal';
+import { LiveChatSheet } from './components/LiveChatSheet';
 import { MainMenu } from './components/MainMenu';
 import { AboutMarkOneModal, StudioSplash } from './components/MarkOneBrand';
 import { MatchReplayScreen } from './components/MatchReplayScreen';
@@ -62,7 +63,10 @@ import { useLanguage } from './i18n/LanguageContext';
 import { audioEngine } from './game/audioEngine';
 import {
   buildSearchWithoutRoomParam,
+  canSendChatMessage,
   canSendEmote,
+  CHAT_COOLDOWN_MS,
+  CHAT_PREVIEW_DISPLAY_MS,
   computeRemainingClocks,
   DEFAULT_TIME_CONTROL_SEC,
   EMOTE_COOLDOWN_MS,
@@ -71,6 +75,7 @@ import {
   getOpponentInfoInRoom,
   getPlayerColorInRoom,
   LOW_TIME_WARNING_MS,
+  mergeRoomChatMessages,
 } from './game/multiplayerLogic';
 import {
   applyCampaignMatchResult,
@@ -104,17 +109,21 @@ import {
   createRoom,
   fetchOpenRooms,
   fetchRoomByCode,
+  getLocalRoomChatMessages,
   joinRoom,
   offerDraw,
   requestRematch,
   resignOrCancelRoom,
   respondDraw,
   sendEmote,
+  sendRoomChat,
   simulateFriendAcceptRematch,
+  simulateFriendChatReply,
   simulateFriendEmote,
   simulateFriendJoin,
   submitOnlineMove,
   subscribeRoomBroadcast,
+  subscribeRoomChatBroadcast,
 } from './services/multiplayerService';
 import type {
   AuthModalMode,
@@ -131,7 +140,7 @@ import type {
   MatchOutcome,
   PieceColor,
 } from './types/chess';
-import type { MultiplayerRoom, TimeControlSec } from './types/multiplayer';
+import type { MultiplayerRoom, RoomChatMessage, TimeControlSec } from './types/multiplayer';
 
 export default function App() {
   const { lang, t } = useLanguage();
@@ -264,6 +273,28 @@ export default function App() {
     content: string;
   } | null>(null);
 
+  // In-Game Live Chat state (Multiplayer Online)
+  const [chatOpen, setChatOpen] = useState(false);
+  const chatOpenRef = useRef(false);
+  chatOpenRef.current = chatOpen;
+  const [chatMessages, setChatMessages] = useState<RoomChatMessage[]>([]);
+  const [chatUnreadCount, setChatUnreadCount] = useState(0);
+  const [chatMuted, setChatMuted] = useState(false);
+  const chatMutedRef = useRef(false);
+  chatMutedRef.current = chatMuted;
+  const [chatCooldownActive, setChatCooldownActive] = useState(false);
+  const [chatPreview, setChatPreview] = useState<{
+    id: string;
+    senderName: string;
+    text: string;
+  } | null>(null);
+  const lastSentChatAtRef = useRef<number | null>(null);
+  const chatCooldownTimerRef = useRef<number | null>(null);
+  const chatPreviewTimerRef = useRef<number | null>(null);
+  const simChatTimerRef = useRef<number | null>(null);
+  const seenOpponentChatIdsRef = useRef<Set<string>>(new Set());
+  const chatInitializedRoomRef = useRef<string | null>(null);
+
   const [lastSelectedStageId, setLastSelectedStageId] = useState(1);
   const [mobileHistoryOpen, setMobileHistoryOpen] = useState(false);
 
@@ -322,6 +353,32 @@ export default function App() {
     }
   }, []);
 
+  const resetChatTimersAndState = useCallback((clearRoomSeed = true) => {
+    if (chatCooldownTimerRef.current !== null) {
+      window.clearTimeout(chatCooldownTimerRef.current);
+      chatCooldownTimerRef.current = null;
+    }
+    if (chatPreviewTimerRef.current !== null) {
+      window.clearTimeout(chatPreviewTimerRef.current);
+      chatPreviewTimerRef.current = null;
+    }
+    if (simChatTimerRef.current !== null) {
+      window.clearTimeout(simChatTimerRef.current);
+      simChatTimerRef.current = null;
+    }
+    lastSentChatAtRef.current = null;
+    setChatCooldownActive(false);
+    setChatPreview(null);
+    setChatUnreadCount(0);
+    setChatOpen(false);
+    chatOpenRef.current = false;
+    setChatMessages([]);
+    if (clearRoomSeed) {
+      seenOpponentChatIdsRef.current = new Set();
+      chatInitializedRoomRef.current = null;
+    }
+  }, []);
+
   useEffect(() => {
     return () => {
       clearSimReplyTimer();
@@ -330,6 +387,15 @@ export default function App() {
       }
       if (emoteCooldownTimerRef.current !== null) {
         window.clearTimeout(emoteCooldownTimerRef.current);
+      }
+      if (chatCooldownTimerRef.current !== null) {
+        window.clearTimeout(chatCooldownTimerRef.current);
+      }
+      if (chatPreviewTimerRef.current !== null) {
+        window.clearTimeout(chatPreviewTimerRef.current);
+      }
+      if (simChatTimerRef.current !== null) {
+        window.clearTimeout(simChatTimerRef.current);
       }
     };
   }, [clearSimReplyTimer]);
@@ -784,9 +850,69 @@ export default function App() {
     []
   );
 
+  const syncIncomingChatMessages = useCallback(
+    (incoming: readonly RoomChatMessage[] | undefined, roomCode: string, notifyIfNew: boolean) => {
+      if (!incoming) return;
+      if (activeRoomRef.current?.roomCode !== roomCode) return;
+
+      setChatMessages((prev) => mergeRoomChatMessages(prev, incoming));
+
+      const myId = profileRef.current?.id;
+      const newOpponentMsgs: RoomChatMessage[] = [];
+      for (const msg of incoming) {
+        if (msg.senderId === myId) continue;
+        if (!seenOpponentChatIdsRef.current.has(msg.id)) {
+          seenOpponentChatIdsRef.current.add(msg.id);
+          newOpponentMsgs.push(msg);
+        }
+      }
+
+      if (newOpponentMsgs.length === 0) return;
+
+      if (!notifyIfNew || chatOpenRef.current) {
+        return;
+      }
+
+      setChatUnreadCount((c) => c + newOpponentMsgs.length);
+      const latest = newOpponentMsgs[newOpponentMsgs.length - 1];
+
+      if (!chatMutedRef.current) {
+        if (gameRef.current?.soundEnabled) {
+          audioEngine.playChatPop();
+        }
+        setChatPreview({
+          id: latest.id,
+          senderName: latest.senderName,
+          text: latest.text,
+        });
+        if (chatPreviewTimerRef.current !== null) {
+          window.clearTimeout(chatPreviewTimerRef.current);
+        }
+        chatPreviewTimerRef.current = window.setTimeout(() => {
+          chatPreviewTimerRef.current = null;
+          setChatPreview((prev) => (prev && prev.id === latest.id ? null : prev));
+        }, CHAT_PREVIEW_DISPLAY_MS);
+      }
+    },
+    []
+  );
+
   const startOnlineSession = useCallback(
     (room: MultiplayerRoom) => {
       clearSimReplyTimer();
+      resetChatTimersAndState(true);
+      const existingLocalChat = getLocalRoomChatMessages(room.roomCode);
+      if (existingLocalChat.length > 0) {
+        setChatMessages(existingLocalChat);
+        const myId = profileRef.current?.id;
+        for (const msg of existingLocalChat) {
+          if (msg.senderId !== myId) {
+            seenOpponentChatIdsRef.current.add(msg.id);
+          }
+        }
+      }
+      chatInitializedRoomRef.current = room.roomCode;
+
       const myColor =
         getPlayerColorInRoom(room, profileRef.current?.id) ?? room.hostColor;
       onlineMyColorRef.current = myColor;
@@ -825,7 +951,7 @@ export default function App() {
       setScreen('playing');
       scheduleSimulatedReply(room, myColor);
     },
-    [clearSimReplyTimer, game, scheduleSimulatedReply]
+    [clearSimReplyTimer, game, resetChatTimersAndState, scheduleSimulatedReply]
   );
 
   const applyIncomingRoomUpdate = useCallback(
@@ -913,7 +1039,12 @@ export default function App() {
     [game, refreshOpenRooms, showEmoteBubbleForRoom, startOnlineSession]
   );
 
-  // Sync waiting room / active online match via 1.5s polling + BroadcastChannel
+  const applyIncomingRoomUpdateRef = useRef(applyIncomingRoomUpdate);
+  applyIncomingRoomUpdateRef.current = applyIncomingRoomUpdate;
+  const syncIncomingChatMessagesRef = useRef(syncIncomingChatMessages);
+  syncIncomingChatMessagesRef.current = syncIncomingChatMessages;
+
+  // Sync waiting room / active online match + live chat via 1.5s polling + BroadcastChannel
   useEffect(() => {
     const targetCode =
       waitingRoom?.roomCode ??
@@ -923,26 +1054,42 @@ export default function App() {
 
     const unsubscribe = subscribeRoomBroadcast((room) => {
       if (room.roomCode === targetCode) {
-        applyIncomingRoomUpdate(room);
+        applyIncomingRoomUpdateRef.current(room);
       }
     });
 
-    const intervalId = window.setInterval(() => {
+    const unsubscribeChat = subscribeRoomChatBroadcast((code, messages) => {
+      if (code === targetCode) {
+        syncIncomingChatMessagesRef.current(messages, targetCode, true);
+      }
+    });
+
+    const syncNow = () => {
       void fetchRoomByCode(targetCode).then((res) => {
         if (res.ok && res.room) {
           setConnectionMode(res.connectionMode);
-          applyIncomingRoomUpdate(res.room);
+          applyIncomingRoomUpdateRef.current(res.room);
+          if (res.messages) {
+            const isFirstCloudSync = chatInitializedRoomRef.current !== targetCode;
+            if (isFirstCloudSync) {
+              chatInitializedRoomRef.current = targetCode;
+            }
+            syncIncomingChatMessagesRef.current(res.messages, targetCode, !isFirstCloudSync);
+          }
         }
       });
-    }, 1500);
+    };
+
+    syncNow();
+    const intervalId = window.setInterval(syncNow, 1500);
 
     return () => {
       unsubscribe();
+      unsubscribeChat();
       window.clearInterval(intervalId);
     };
   }, [
     activeRoom?.roomCode,
-    applyIncomingRoomUpdate,
     game.mode,
     screen,
     waitingRoom?.roomCode,
@@ -1488,8 +1635,112 @@ export default function App() {
     [handleUnauthorizedSession, showEmoteBubbleForRoom, syncRefreshedGuestProfile]
   );
 
+  const handleOpenChat = useCallback(() => {
+    if (chatPreviewTimerRef.current !== null) {
+      window.clearTimeout(chatPreviewTimerRef.current);
+      chatPreviewTimerRef.current = null;
+    }
+    setChatPreview(null);
+    setChatUnreadCount(0);
+    setChatOpen(true);
+    chatOpenRef.current = true;
+  }, []);
+
+  const handleCloseChat = useCallback(() => {
+    setChatOpen(false);
+    chatOpenRef.current = false;
+  }, []);
+
+  const handleToggleChatMute = useCallback(() => {
+    setChatMuted((prev) => {
+      const next = !prev;
+      chatMutedRef.current = next;
+      if (next) {
+        if (chatPreviewTimerRef.current !== null) {
+          window.clearTimeout(chatPreviewTimerRef.current);
+          chatPreviewTimerRef.current = null;
+        }
+        setChatPreview(null);
+      }
+      return next;
+    });
+  }, []);
+
+  const handleSendChat = useCallback(
+    async (rawText: string) => {
+      const currentRoom = activeRoomRef.current;
+      const currentProfile = profileRef.current;
+      if (!currentRoom || !currentProfile) return;
+
+      const clean = rawText.trim();
+      if (!clean) return;
+
+      const nowMs = Date.now();
+      if (!canSendChatMessage(lastSentChatAtRef.current, nowMs, CHAT_COOLDOWN_MS)) {
+        return;
+      }
+
+      lastSentChatAtRef.current = nowMs;
+      setChatCooldownActive(true);
+      if (chatCooldownTimerRef.current !== null) {
+        window.clearTimeout(chatCooldownTimerRef.current);
+      }
+      chatCooldownTimerRef.current = window.setTimeout(() => {
+        chatCooldownTimerRef.current = null;
+        setChatCooldownActive(false);
+      }, CHAT_COOLDOWN_MS);
+
+      const clientId = `msg_${nowMs}_${Math.random().toString(36).slice(2, 9)}`;
+      const optimisticMsg: RoomChatMessage = {
+        id: clientId,
+        roomCode: currentRoom.roomCode,
+        senderId: currentProfile.id,
+        senderName: currentProfile.displayName,
+        text: clean.slice(0, 200),
+        createdAt: nowMs,
+      };
+      setChatMessages((prev) => mergeRoomChatMessages(prev, [optimisticMsg]));
+
+      const targetCode = currentRoom.roomCode;
+      const isSimulatedRoom = Boolean(currentRoom.isSimulated);
+
+      if (isSimulatedRoom) {
+        if (simChatTimerRef.current !== null) {
+          window.clearTimeout(simChatTimerRef.current);
+        }
+        simChatTimerRef.current = window.setTimeout(() => {
+          simChatTimerRef.current = null;
+          if (activeRoomRef.current?.roomCode !== targetCode) return;
+          const simResult = simulateFriendChatReply(targetCode, lang);
+          if (simResult) {
+            syncIncomingChatMessages(simResult.messages, targetCode, true);
+          }
+        }, 1200);
+      }
+
+      const res = await sendRoomChat(
+        targetCode,
+        currentProfile.id,
+        currentProfile.displayName,
+        clean,
+        clientId
+      );
+      setConnectionMode(res.connectionMode);
+      syncRefreshedGuestProfile(res.guestRefreshedProfile);
+      if (res.unauthorized) {
+        handleUnauthorizedSession({ openLogin: true, setMpErr: true });
+        return;
+      }
+      if (res.ok && res.messages) {
+        syncIncomingChatMessages(res.messages, targetCode, false);
+      }
+    },
+    [handleUnauthorizedSession, lang, syncIncomingChatMessages, syncRefreshedGuestProfile]
+  );
+
   const handleBackToLobby = useCallback(() => {
     clearSimReplyTimer();
+    resetChatTimersAndState(true);
     game.stopSession();
     activeRoomRef.current = null;
     setActiveRoom(null);
@@ -1501,10 +1752,11 @@ export default function App() {
     setMpError(null);
     setScreen('multiplayer');
     void refreshOpenRooms();
-  }, [clearSimReplyTimer, game, refreshOpenRooms]);
+  }, [clearSimReplyTimer, game, refreshOpenRooms, resetChatTimersAndState]);
 
   const handleBackToMenu = useCallback(() => {
     clearSimReplyTimer();
+    resetChatTimersAndState(true);
     game.stopSession();
     activeRoomRef.current = null;
     setActiveRoom(null);
@@ -1513,7 +1765,7 @@ export default function App() {
     setGameOverDismissed(false);
     setPuzzlePromotionOpen(false);
     setScreen('menu');
-  }, [clearSimReplyTimer, game]);
+  }, [clearSimReplyTimer, game, resetChatTimersAndState]);
 
   // Reset Game Over dismiss flag whenever a fresh match begins
   useEffect(() => {
@@ -1538,6 +1790,7 @@ export default function App() {
     hasServerUrlModal: serverUrlModalOpen,
     hasLeaveMatchModal: leaveMatchModalOpen,
     hasExitAppModal: exitAppModalOpen,
+    hasChatSheet: screen === 'playing' && game.mode === 'online' && chatOpen,
     hasMobileHistory: mobileHistoryOpen,
     hasPromotionModal: Boolean(game.pendingPromotion) || (screen === 'puzzle' && puzzlePromotionOpen),
     hasReplayScreen: Boolean(replayRecord),
@@ -1557,6 +1810,7 @@ export default function App() {
     hasServerUrlModal: serverUrlModalOpen,
     hasLeaveMatchModal: leaveMatchModalOpen,
     hasExitAppModal: exitAppModalOpen,
+    hasChatSheet: screen === 'playing' && game.mode === 'online' && chatOpen,
     hasMobileHistory: mobileHistoryOpen,
     hasPromotionModal: Boolean(game.pendingPromotion) || (screen === 'puzzle' && puzzlePromotionOpen),
     hasReplayScreen: Boolean(replayRecord),
@@ -1603,6 +1857,10 @@ export default function App() {
         return;
       case 'close_ios_guide_modal':
         setIosGuideOpen(false);
+        return;
+      case 'close_chat_sheet':
+        setChatOpen(false);
+        chatOpenRef.current = false;
         return;
       case 'close_promotion_modal':
         if (backStateRef.current.screen === 'puzzle') {
@@ -2169,6 +2427,11 @@ export default function App() {
           emoteCooldownActive={emoteCooldownActive}
           emoteBubble={emoteBubble}
           onSendEmote={(content) => void handleSendEmote(content)}
+          showChatButton={isMe}
+          chatUnreadCount={isMe ? chatUnreadCount : 0}
+          onOpenChat={isMe ? handleOpenChat : undefined}
+          chatPreview={!isMe && !chatOpen ? chatPreview : null}
+          onClickChatPreview={!isMe ? handleOpenChat : undefined}
         />
       );
     }
@@ -2572,6 +2835,8 @@ export default function App() {
           playerElo={game.mode !== 'pass-and-play' ? profile?.elo : undefined}
           rematchState={rematchState}
           rematchLoading={rematchActionLoading}
+          chatUnreadCount={isOnlineMode ? chatUnreadCount : 0}
+          onOpenChat={isOnlineMode ? handleOpenChat : undefined}
           onRequestRematch={isOnlineMode ? () => void handleRequestRematch() : undefined}
           onReviewMatch={handleOpenReviewFromGameOver}
           onPlayAgain={isOnlineMode ? handleBackToLobby : handleResetGame}
@@ -2579,6 +2844,23 @@ export default function App() {
           onBackToMenu={handleBackToMenu}
           onBackToLobby={isOnlineMode ? handleBackToLobby : undefined}
           onUndo={game.undoMove}
+        />
+      )}
+
+      {/* In-Game Live Chat Sheet (Multiplayer Online: active match & post-match) */}
+      {isOnlineMode && activeRoom && (
+        <LiveChatSheet
+          open={chatOpen}
+          opponentName={
+            getOpponentInfoInRoom(activeRoom, profile?.id)?.name ?? t('common.opponent')
+          }
+          currentUserId={profile?.id ?? ''}
+          messages={chatMessages}
+          muted={chatMuted}
+          cooldownActive={chatCooldownActive}
+          onToggleMute={handleToggleChatMute}
+          onClose={handleCloseChat}
+          onSendMessage={(text) => void handleSendChat(text)}
         />
       )}
 

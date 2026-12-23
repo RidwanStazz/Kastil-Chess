@@ -515,4 +515,23 @@ export const enMessages: Record<TranslationKey, string> = {
   'puzzle.typeMate3': 'Mate in 3',
   'puzzle.playSideLabel': '{color} to Move',
   'puzzle.stepLabel': 'Step {current}/{total}',
+
+  // Online In-Game Live Chat
+  'chat.button': 'Chat',
+  'chat.openAria': 'Open match Live Chat',
+  'chat.openFromResultBtn': 'Open Chat',
+  'chat.panelTitle': 'Chat Room',
+  'chat.vsOpponent': 'vs {name}',
+  'chat.muteAria': 'Mute chat notifications',
+  'chat.unmuteAria': 'Unmute chat notifications',
+  'chat.mutedLabel': 'Chat notifications muted',
+  'chat.closeAria': 'Close chat panel',
+  'chat.emptyTitle': 'No messages yet',
+  'chat.emptySub': 'Say hello or tap a quick reply below!',
+  'chat.placeholder': 'Type a message...',
+  'chat.inputAria': 'Chat message input',
+  'chat.sendBtn': 'Send',
+  'chat.sendAria': 'Send chat message',
+  'chat.cooldownHint': 'Hold on...',
+  'chat.previewAria': 'New message from {name}: {text}. Tap to open chat.',
 };

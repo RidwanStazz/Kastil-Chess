@@ -74,6 +74,29 @@ test('Priority 1 closes any open modal or overlay before navigating', () => {
     ),
     'close_replay_screen'
   );
+  assert.equal(
+    resolveSystemBackAction(
+      makeSnapshot({
+        screen: 'playing',
+        gamePhase: 'playing',
+        gameMode: 'online',
+        hasChatSheet: true,
+      })
+    ),
+    'close_chat_sheet'
+  );
+  assert.equal(
+    resolveSystemBackAction(
+      makeSnapshot({
+        screen: 'playing',
+        gamePhase: 'gameover',
+        gameMode: 'online',
+        hasGameOverModal: true,
+        hasChatSheet: true,
+      })
+    ),
+    'close_chat_sheet'
+  );
 });
 
 test('Priority 2 prompts before leaving active match and cancels waiting room', () => {

@@ -505,6 +505,35 @@ class ChessAudioEngine {
     osc.start(now);
     osc.stop(now + 0.12);
   }
+
+  public playChatPop(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+
+    const tones = [
+      { f1: 540, f2: 740, t: 0, dur: 0.065, vol: 0.065 },
+      { f1: 820, f2: 960, t: 0.045, dur: 0.075, vol: 0.055 },
+    ];
+
+    for (const tone of tones) {
+      const start = now + tone.t;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(this.jitter(tone.f1, 0.03), start);
+      osc.frequency.exponentialRampToValueAtTime(tone.f2, start + tone.dur * 0.75);
+
+      gain.gain.setValueAtTime(0.001, start);
+      gain.gain.linearRampToValueAtTime(tone.vol, start + 0.006);
+      gain.gain.exponentialRampToValueAtTime(0.001, start + tone.dur);
+
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(start);
+      osc.stop(start + tone.dur + 0.01);
+    }
+  }
 }
 
 export const audioEngine = new ChessAudioEngine();

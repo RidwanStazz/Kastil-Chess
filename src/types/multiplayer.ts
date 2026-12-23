@@ -58,6 +58,15 @@ export interface MultiplayerRoom {
   meta?: RoomMeta;
 }
 
+export interface RoomChatMessage {
+  id: string;
+  roomCode: string;
+  senderId: string;
+  senderName: string;
+  text: string;
+  createdAt: number;
+}
+
 export interface RoomApiResult {
   ok: boolean;
   error?: string;
@@ -66,6 +75,8 @@ export interface RoomApiResult {
   connectionMode: ConnectionMode;
   room?: MultiplayerRoom;
   rematchRoom?: MultiplayerRoom;
+  message?: RoomChatMessage;
+  messages?: RoomChatMessage[];
   guestRefreshedProfile?: PlayerProfile;
 }
 

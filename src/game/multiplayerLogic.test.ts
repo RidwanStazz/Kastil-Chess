@@ -4,12 +4,19 @@ import {
   buildInviteRoomUrl,
   buildSearchWithoutRoomParam,
   buildWhatsAppShareUrl,
+  canSendChatMessage,
   canSendEmote,
+  CHAT_COOLDOWN_MS,
+  CHAT_MAX_LENGTH,
+  CHAT_MAX_MESSAGES,
+  CHAT_QUICK_REPLIES,
   computeRemainingClocks,
   createDefaultRoomMeta,
   extractInviteRoomCodeFromSearch,
+  formatChatTime,
   formatClockMs,
   formatTimeControlLabel,
+  formatUnreadBadgeCount,
   generateRoomCode,
   getOpponentInfoInRoom,
   getPlayerColorInRoom,
@@ -17,11 +24,14 @@ import {
   isShareCancellationError,
   isValidEmoteContent,
   isValidRoomCode,
+  mergeRoomChatMessages,
+  normalizeRoomChatMessage,
   normalizeRoomCode,
   normalizeRoomMeta,
   normalizeRoomRecord,
   normalizeTimeControlSec,
   parseLastMoveJson,
+  sanitizeChatText,
 } from './multiplayerLogic';
 import { normalizeServerUrl, validateServerUrl } from '../config/api';
 
@@ -188,4 +198,79 @@ test('server URL validator rejects unsafe schemes and normalizes trailing slashe
   assert.ok(validateServerUrl('javascript:alert(1)') !== null);
   assert.equal(normalizeServerUrl('https://kastil.pages.dev///'), 'https://kastil.pages.dev');
   assert.equal(normalizeServerUrl('javascript:alert(1)'), '');
+});
+
+test('chat sanitization, cooldown, normalization, deduplication, and formatting work cleanly', () => {
+  assert.equal(sanitizeChatText('   '), null);
+  assert.equal(sanitizeChatText('\u0000\u0007  \n\t'), null);
+  assert.equal(sanitizeChatText('  Mantap\u0000 bang! 😂  '), 'Mantap bang! 😂');
+
+  const overlong = 'a'.repeat(CHAT_MAX_LENGTH + 45);
+  assert.equal(sanitizeChatText(overlong)?.length, CHAT_MAX_LENGTH);
+
+  assert.equal(canSendChatMessage(null, 5000), true);
+  assert.equal(canSendChatMessage(5000, 5000 + CHAT_COOLDOWN_MS - 1), false);
+  assert.equal(canSendChatMessage(5000, 5000 + CHAT_COOLDOWN_MS), true);
+
+  assert.equal(formatUnreadBadgeCount(0), null);
+  assert.equal(formatUnreadBadgeCount(-3), null);
+  assert.equal(formatUnreadBadgeCount(1), '1');
+  assert.equal(formatUnreadBadgeCount(9), '9');
+  assert.equal(formatUnreadBadgeCount(10), '9+');
+  assert.equal(formatUnreadBadgeCount(42), '9+');
+
+  assert.match(formatChatTime(1700000000000), /^\d{2}:\d{2}$/);
+
+  assert.equal(CHAT_QUICK_REPLIES.id.length, 5);
+  assert.equal(CHAT_QUICK_REPLIES.en.length, 5);
+
+  const normalized = normalizeRoomChatMessage({
+    id: 'msg_1',
+    room_code: 'kst842',
+    sender_id: 'u1',
+    sender_name: 'Ridwan',
+    text: 'GGWP!',
+    created_at: 2000,
+  });
+  assert.deepEqual(normalized, {
+    id: 'msg_1',
+    roomCode: 'KST842',
+    senderId: 'u1',
+    senderName: 'Ridwan',
+    text: 'GGWP!',
+    createdAt: 2000,
+  });
+  assert.equal(normalizeRoomChatMessage({ id: 'msg_2', room_code: 'bad', sender_id: 'u1', text: 'hi' }), null);
+  assert.equal(normalizeRoomChatMessage({ id: 'msg_3', room_code: 'KST842', sender_id: 'u1', text: '   ' }), null);
+
+  // Deduplicates matching IDs while keeping chronological order and 50-message cap
+  const merged = mergeRoomChatMessages(
+    [
+      { id: 'm1', roomCode: 'KST842', senderId: 'u1', senderName: 'A', text: 'first', createdAt: 1000 },
+      { id: 'm2', roomCode: 'KST842', senderId: 'u2', senderName: 'B', text: 'second', createdAt: 2000 },
+    ],
+    [
+      { id: 'm2', roomCode: 'KST842', senderId: 'u2', senderName: 'B', text: 'second-sync', createdAt: 2005 },
+      { id: 'm0', roomCode: 'KST842', senderId: 'u1', senderName: 'A', text: 'earlier', createdAt: 500 },
+    ]
+  );
+  assert.equal(merged.length, 3);
+  assert.deepEqual(
+    merged.map((m) => m.id),
+    ['m0', 'm1', 'm2']
+  );
+  assert.equal(merged[2].text, 'second-sync');
+
+  const bulk = Array.from({ length: CHAT_MAX_MESSAGES + 10 }, (_, idx) => ({
+    id: `bulk_${idx}`,
+    roomCode: 'KST842',
+    senderId: 'u1',
+    senderName: 'A',
+    text: `msg ${idx}`,
+    createdAt: 1000 + idx,
+  }));
+  const capped = mergeRoomChatMessages([], bulk);
+  assert.equal(capped.length, CHAT_MAX_MESSAGES);
+  assert.equal(capped[0].id, 'bulk_10');
+  assert.equal(capped[capped.length - 1].id, `bulk_${CHAT_MAX_MESSAGES + 9}`);
 });

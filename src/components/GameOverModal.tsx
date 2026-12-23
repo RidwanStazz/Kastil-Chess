@@ -1,5 +1,6 @@
-import { ArrowRight, Crown, Handshake, Home, Loader2, Play, RotateCcw, Star, TrendingUp, Undo2 } from 'lucide-react';
+import { ArrowRight, Crown, Handshake, Home, Loader2, MessageCircle, Play, RotateCcw, Star, TrendingUp, Undo2 } from 'lucide-react';
 import { getNextStageId } from '../game/campaignConfig';
+import { formatUnreadBadgeCount } from '../game/multiplayerLogic';
 import { useLanguage } from '../i18n/LanguageContext';
 import { getOutcomeTranslation } from '../i18n/i18nLogic';
 import type { GameEndSnapshot } from '../types/chess';
@@ -12,6 +13,8 @@ interface GameOverModalProps {
   rematchState?: 'idle' | 'requested_by_me' | 'requested_by_opponent';
   rematchLoading?: boolean;
   onRequestRematch?: () => void;
+  onOpenChat?: () => void;
+  chatUnreadCount?: number;
   onReviewMatch?: () => void;
   onPlayAgain: () => void;
   onNextStage?: (nextStageId: number) => void;
@@ -26,6 +29,8 @@ export function GameOverModal({
   rematchState = 'idle',
   rematchLoading = false,
   onRequestRematch,
+  onOpenChat,
+  chatUnreadCount = 0,
   onReviewMatch,
   onPlayAgain,
   onNextStage,
@@ -234,14 +239,33 @@ export function GameOverModal({
                 </span>
               </button>
 
-              <button
-                type="button"
-                onClick={onBackToLobby ?? onBackToMenu}
-                className="flex items-center justify-center gap-1.5 w-full py-2.5 px-3 rounded-full font-medium text-xs bg-white/[0.08] border border-white/10 text-slate-200 hover:bg-white/14 transition-all duration-200 active:scale-[0.98] cursor-pointer"
-              >
-                <Home className="w-3.5 h-3.5" />
-                <span>{t('gameover.backToLobby')}</span>
-              </button>
+              <div className={onOpenChat ? 'grid grid-cols-2 gap-2' : ''}>
+                {onOpenChat && (
+                  <button
+                    type="button"
+                    data-testid="gameover-open-chat-btn"
+                    onClick={onOpenChat}
+                    className="relative flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-full font-semibold text-xs bg-white/[0.1] hover:bg-white/[0.16] border border-white/14 text-sky-200 transition-all duration-200 active:scale-[0.98] cursor-pointer whitespace-nowrap"
+                  >
+                    <MessageCircle className="w-3.5 h-3.5 shrink-0" />
+                    <span>{t('chat.openFromResultBtn')}</span>
+                    {formatUnreadBadgeCount(chatUnreadCount) && (
+                      <span className="inline-flex items-center justify-center min-w-[16px] h-[16px] px-1 rounded-full bg-rose-500 text-white text-[10px] font-bold tabular-nums leading-none">
+                        {formatUnreadBadgeCount(chatUnreadCount)}
+                      </span>
+                    )}
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={onBackToLobby ?? onBackToMenu}
+                  className="flex items-center justify-center gap-1.5 w-full py-2.5 px-3 rounded-full font-medium text-xs bg-white/[0.08] border border-white/10 text-slate-200 hover:bg-white/14 transition-all duration-200 active:scale-[0.98] cursor-pointer whitespace-nowrap"
+                >
+                  <Home className="w-3.5 h-3.5 shrink-0" />
+                  <span>{t('gameover.backToLobby')}</span>
+                </button>
+              </div>
             </>
           ) : (
             <>

@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
-import { AlertTriangle, Clock, Crown, Loader2, SmilePlus } from 'lucide-react';
+import { AlertTriangle, Clock, Crown, Loader2, MessageCircle, SmilePlus } from 'lucide-react';
 import {
   formatClockMs,
+  formatUnreadBadgeCount,
   LOW_TIME_WARNING_MS,
   QUICK_EMOTE_OPTIONS,
 } from '../game/multiplayerLogic';
@@ -31,6 +32,11 @@ interface PlayerStripProps {
   emoteCooldownActive?: boolean;
   emoteBubble?: { id: string; content: string } | null;
   onSendEmote?: (content: string) => void;
+  showChatButton?: boolean;
+  chatUnreadCount?: number;
+  onOpenChat?: () => void;
+  chatPreview?: { id: string; senderName: string; text: string } | null;
+  onClickChatPreview?: () => void;
 }
 
 export function PlayerStrip({
@@ -52,6 +58,11 @@ export function PlayerStrip({
   emoteCooldownActive = false,
   emoteBubble = null,
   onSendEmote,
+  showChatButton = false,
+  chatUnreadCount = 0,
+  onOpenChat,
+  chatPreview = null,
+  onClickChatPreview,
 }: PlayerStripProps) {
   const { t } = useLanguage();
   const capturedColor: PieceColor = color === 'w' ? 'b' : 'w';
@@ -77,11 +88,16 @@ export function PlayerStrip({
     emoteBubble?.content === 'Waduh!' || emoteBubble?.content === 'Oops!'
       ? t('emote.oopsText')
       : emoteBubble?.content;
+  const unreadBadgeLabel = formatUnreadBadgeCount(chatUnreadCount);
+
+  const hasFloatingOverlay = Boolean(chatPreview || emoteBubble || emoteOpen);
 
   return (
     <div
       data-testid={`player-strip-${color}`}
       className={`relative flex items-center justify-between gap-2.5 px-3 py-2 rounded-2xl backdrop-blur-md transition-all duration-200 ${
+        hasFloatingOverlay ? 'z-[25]' : 'z-10'
+      } ${
         isActive
           ? 'bg-white/[0.11] border border-amber-300/50 shadow-[0_8px_24px_-12px_rgba(245,185,66,0.35),inset_0_1px_0_rgba(255,255,255,0.2)]'
           : 'bg-white/[0.05] border border-white/10 shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]'
@@ -102,6 +118,29 @@ export function PlayerStrip({
             className="absolute -bottom-1.5 right-4 w-3 h-3 rotate-45 bg-[#18243a] border-r border-b border-amber-300/55"
           />
         </div>
+      )}
+
+      {/* Non-intrusive Floating Chat Preview Pill near Opponent Strip */}
+      {chatPreview && (
+        <button
+          key={chatPreview.id}
+          type="button"
+          onClick={onClickChatPreview ?? onOpenChat}
+          aria-label={t('chat.previewAria', {
+            name: chatPreview.senderName,
+            text: chatPreview.text,
+          })}
+          data-testid="chat-floating-preview"
+          className="absolute top-full left-3 mt-1.5 z-40 max-w-[calc(100%-24px)] sm:max-w-[300px] inline-flex items-center gap-2 rounded-full backdrop-blur-xl bg-[#162034]/88 hover:bg-[#1b2944]/95 border border-sky-300/45 px-3 py-1.5 text-left shadow-[0_12px_28px_-8px_rgba(0,0,0,0.75)] animate-modal-pop cursor-pointer"
+        >
+          <MessageCircle className="w-3.5 h-3.5 text-sky-300 shrink-0" />
+          <span className="text-[11px] font-bold text-amber-200 shrink-0 max-w-[78px] truncate">
+            {chatPreview.senderName}:
+          </span>
+          <span className="text-[11px] text-slate-100 truncate">
+            {chatPreview.text}
+          </span>
+        </button>
       )}
 
       <div className="flex items-center gap-2.5 min-w-0 flex-1">
@@ -214,9 +253,29 @@ export function PlayerStrip({
         </div>
       </div>
 
-      {/* Right-side Quick Emote Button & Digital Chess Clock */}
-      {(showEmoteButton || hasClock) && (
+      {/* Right-side Quick Emote Button, Live Chat Button & Digital Chess Clock */}
+      {(showEmoteButton || showChatButton || hasClock) && (
         <div className="flex items-center gap-1.5 shrink-0">
+          {showChatButton && onOpenChat && (
+            <button
+              type="button"
+              onClick={onOpenChat}
+              aria-label={t('chat.openAria')}
+              data-testid="online-chat-trigger"
+              className="relative inline-flex items-center justify-center w-8 h-8 sm:w-9 sm:h-9 rounded-xl border bg-white/[0.08] hover:bg-white/[0.15] border-white/14 text-sky-200 transition-all duration-150 active:scale-[0.94] cursor-pointer"
+            >
+              <MessageCircle className="w-4 h-4" />
+              {unreadBadgeLabel && (
+                <span
+                  data-testid="online-chat-unread-badge"
+                  className="absolute -top-1.5 -right-1.5 min-w-[18px] h-[18px] px-1 flex items-center justify-center rounded-full bg-rose-500 text-white text-[10px] font-bold tabular-nums leading-none shadow-md ring-2 ring-[#111827]"
+                >
+                  {unreadBadgeLabel}
+                </span>
+              )}
+            </button>
+          )}
+
           {showEmoteButton && onSendEmote && (
             <div ref={emoteBoxRef} className="relative">
               <button
@@ -225,7 +284,7 @@ export function PlayerStrip({
                 aria-label={t('emote.openAria')}
                 aria-expanded={emoteOpen}
                 data-testid="quick-emote-trigger"
-                className={`inline-flex items-center justify-center w-9 h-9 rounded-xl border transition-all duration-150 active:scale-[0.94] cursor-pointer ${
+                className={`inline-flex items-center justify-center w-8 h-8 sm:w-9 sm:h-9 rounded-xl border transition-all duration-150 active:scale-[0.94] cursor-pointer ${
                   emoteOpen
                     ? 'bg-amber-400/25 border-amber-300/60 text-amber-200'
                     : 'bg-white/[0.08] hover:bg-white/[0.14] border-white/14 text-slate-200'

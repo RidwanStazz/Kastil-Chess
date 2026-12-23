@@ -513,4 +513,23 @@ export const idMessages = {
   'puzzle.typeMate3': 'Mate in 3',
   'puzzle.playSideLabel': '{color} Jalan',
   'puzzle.stepLabel': 'Langkah {current}/{total}',
+
+  // Online In-Game Live Chat
+  'chat.button': 'Chat',
+  'chat.openAria': 'Buka Live Chat pertandingan',
+  'chat.openFromResultBtn': 'Buka Chat',
+  'chat.panelTitle': 'Chat Room',
+  'chat.vsOpponent': 'vs {name}',
+  'chat.muteAria': 'Bisukan notifikasi chat',
+  'chat.unmuteAria': 'Aktifkan notifikasi chat',
+  'chat.mutedLabel': 'Notifikasi chat dibisukan',
+  'chat.closeAria': 'Tutup panel chat',
+  'chat.emptyTitle': 'Belum ada pesan',
+  'chat.emptySub': 'Sapa lawanmu atau kirim balasan cepat di bawah!',
+  'chat.placeholder': 'Ketik pesan...',
+  'chat.inputAria': 'Kolom ketik pesan chat',
+  'chat.sendBtn': 'Kirim',
+  'chat.sendAria': 'Kirim pesan chat',
+  'chat.cooldownHint': 'Tunggu sebentar...',
+  'chat.previewAria': 'Pesan baru dari {name}: {text}. Ketuk untuk membuka chat.',
 } as const;

@@ -3,6 +3,7 @@ import type { AvatarId } from '../types/account';
 import type { ColorPreference, PieceColor, PromotionPiece } from '../types/chess';
 import type {
   MultiplayerRoom,
+  RoomChatMessage,
   RoomEmote,
   RoomLastMove,
   RoomMeta,
@@ -17,7 +18,33 @@ export const ALLOWED_TIME_CONTROLS = new Set<number>([0, 60, 180, 300, 600]);
 export const DEFAULT_TIME_CONTROL_SEC: TimeControlSec = 300;
 export const EMOTE_COOLDOWN_MS = 2500;
 export const EMOTE_DISPLAY_MS = 3000;
+export const CHAT_MAX_LENGTH = 200;
+export const CHAT_COOLDOWN_MS = 1000;
+export const CHAT_PREVIEW_DISPLAY_MS = 3500;
+export const CHAT_MAX_MESSAGES = 50;
 export const LOW_TIME_WARNING_MS = 15_000;
+
+export const CHAT_QUICK_REPLIES = {
+  id: ['Mantap!', 'Awas kena skak 👀', 'Santai bang 😂', 'Waduh blunder!', 'GGWP!'],
+  en: ['Nice move!', 'Watch out 👀', 'Easy there 😂', 'Oops blunder!', 'GGWP!'],
+} as const;
+
+export const SIMULATED_CHAT_REPLIES = {
+  id: [
+    'Haha siap, giliranmu!',
+    'Waduh tajam juga langkahmu 👀',
+    'Santai, masih panjang gamenya 😂',
+    'Mantap, lanjut terus!',
+    'Hampir aja kena jebakan 😄',
+  ],
+  en: [
+    'Haha alright, your move!',
+    'Nice try! 😄',
+    'Whoa, sharp move there 👀',
+    'Good one, keep going!',
+    'Almost fell for that 😂',
+  ],
+} as const;
 
 export const QUICK_EMOTE_OPTIONS = [
   { key: 'laugh', label: '😂', text: '😂' },
@@ -169,6 +196,89 @@ export function canSendEmote(
 ): boolean {
   if (lastSentAtMs === null || lastSentAtMs <= 0) return true;
   return nowMs - lastSentAtMs >= cooldownMs;
+}
+
+export function sanitizeChatText(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const cleaned = raw
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '')
+    .trim();
+  if (!cleaned) return null;
+  return cleaned.slice(0, CHAT_MAX_LENGTH);
+}
+
+export function canSendChatMessage(
+  lastSentAtMs: number | null,
+  nowMs: number,
+  cooldownMs: number = CHAT_COOLDOWN_MS
+): boolean {
+  if (lastSentAtMs === null || lastSentAtMs <= 0) return true;
+  return nowMs - lastSentAtMs >= cooldownMs;
+}
+
+export function normalizeRoomChatMessage(raw: unknown): RoomChatMessage | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const r = raw as Record<string, unknown>;
+  const idRaw = r.id;
+  const roomRaw = r.roomCode ?? r.room_code;
+  const senderIdRaw = r.senderId ?? r.sender_id;
+  const senderNameRaw = r.senderName ?? r.sender_name;
+  const text = sanitizeChatText(r.text);
+  const createdAt = Number(r.createdAt ?? r.created_at);
+
+  if (typeof idRaw !== 'string' || !idRaw.trim()) return null;
+  if (typeof roomRaw !== 'string') return null;
+  const roomCode = normalizeRoomCode(roomRaw);
+  if (!isValidRoomCode(roomCode)) return null;
+  if (typeof senderIdRaw !== 'string' || !senderIdRaw.trim()) return null;
+  if (!text) return null;
+  if (!Number.isFinite(createdAt) || createdAt <= 0) return null;
+
+  return {
+    id: idRaw.trim().slice(0, 64),
+    roomCode,
+    senderId: senderIdRaw.trim().slice(0, 128),
+    senderName:
+      typeof senderNameRaw === 'string' && senderNameRaw.trim()
+        ? senderNameRaw.trim().slice(0, 48)
+        : 'Player',
+    text,
+    createdAt: Math.floor(createdAt),
+  };
+}
+
+export function mergeRoomChatMessages(
+  existing: readonly RoomChatMessage[],
+  incoming: readonly RoomChatMessage[],
+  maxCount: number = CHAT_MAX_MESSAGES
+): RoomChatMessage[] {
+  const map = new Map<string, RoomChatMessage>();
+  for (const msg of existing) {
+    map.set(msg.id, msg);
+  }
+  for (const msg of incoming) {
+    map.set(msg.id, msg);
+  }
+  const merged = Array.from(map.values()).sort((a, b) => a.createdAt - b.createdAt);
+  if (merged.length > maxCount) {
+    return merged.slice(merged.length - maxCount);
+  }
+  return merged;
+}
+
+export function formatChatTime(createdAtMs: number): string {
+  if (!Number.isFinite(createdAtMs) || createdAtMs <= 0) return '00:00';
+  const d = new Date(createdAtMs);
+  const hh = String(d.getHours()).padStart(2, '0');
+  const mm = String(d.getMinutes()).padStart(2, '0');
+  return `${hh}:${mm}`;
+}
+
+export function formatUnreadBadgeCount(count: number): string | null {
+  if (!Number.isFinite(count) || count <= 0) return null;
+  const whole = Math.floor(count);
+  if (whole > 9) return '9+';
+  return String(whole);
 }
 
 export function generateRoomCode(length = 6): string {
