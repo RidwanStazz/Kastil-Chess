@@ -1,5 +1,16 @@
 import { useEffect, useRef, useState } from 'react';
-import { AlertTriangle, Clock, Crown, Loader2, MessageCircle, SmilePlus } from 'lucide-react';
+import {
+  AlertTriangle,
+  Clock,
+  Crown,
+  Loader2,
+  MessageCircle,
+  Mic,
+  Pause,
+  Play,
+  SmilePlus,
+  Volume2,
+} from 'lucide-react';
 import {
   formatClockMs,
   formatUnreadBadgeCount,
@@ -37,6 +48,20 @@ interface PlayerStripProps {
   onOpenChat?: () => void;
   chatPreview?: { id: string; senderName: string; text: string } | null;
   onClickChatPreview?: () => void;
+  showVoiceButton?: boolean;
+  isRecordingVoice?: boolean;
+  voiceCooldownActive?: boolean;
+  onVoicePointerDown?: () => void;
+  onVoicePointerUp?: () => void;
+  onVoicePointerCancel?: () => void;
+  voicePreview?: {
+    id: string;
+    senderName: string;
+    durationMs: number;
+    isPlaying: boolean;
+    blockedAutoplay: boolean;
+  } | null;
+  onClickVoicePreviewPlay?: () => void;
 }
 
 export function PlayerStrip({
@@ -63,6 +88,14 @@ export function PlayerStrip({
   onOpenChat,
   chatPreview = null,
   onClickChatPreview,
+  showVoiceButton = false,
+  isRecordingVoice = false,
+  voiceCooldownActive = false,
+  onVoicePointerDown,
+  onVoicePointerUp,
+  onVoicePointerCancel,
+  voicePreview = null,
+  onClickVoicePreviewPlay,
 }: PlayerStripProps) {
   const { t } = useLanguage();
   const capturedColor: PieceColor = color === 'w' ? 'b' : 'w';
@@ -90,7 +123,9 @@ export function PlayerStrip({
       : emoteBubble?.content;
   const unreadBadgeLabel = formatUnreadBadgeCount(chatUnreadCount);
 
-  const hasFloatingOverlay = Boolean(chatPreview || emoteBubble || emoteOpen);
+  const hasFloatingOverlay = Boolean(
+    chatPreview || voicePreview || emoteBubble || emoteOpen
+  );
 
   return (
     <div
@@ -121,7 +156,7 @@ export function PlayerStrip({
       )}
 
       {/* Non-intrusive Floating Chat Preview Pill near Opponent Strip */}
-      {chatPreview && (
+      {chatPreview && !voicePreview && (
         <button
           key={chatPreview.id}
           type="button"
@@ -141,6 +176,69 @@ export function PlayerStrip({
             {chatPreview.text}
           </span>
         </button>
+      )}
+
+      {/* Floating Walkie-Talkie Incoming Voice Pill near Opponent Strip */}
+      {voicePreview && (
+        <div
+          key={voicePreview.id}
+          role="status"
+          aria-live="polite"
+          aria-label={t('voice.previewAria', {
+            name: voicePreview.senderName,
+            sec: Math.max(1, Math.round(voicePreview.durationMs / 1000)),
+          })}
+          data-testid="voice-floating-preview"
+          className="absolute top-full left-3 mt-1.5 z-40 max-w-[calc(100%-24px)] sm:max-w-[340px] inline-flex items-center gap-2 rounded-full backdrop-blur-xl bg-[#18233a]/94 border border-amber-300/55 px-3 py-1.5 shadow-[0_14px_32px_-8px_rgba(0,0,0,0.82)] animate-modal-pop"
+        >
+          <span className="inline-flex items-end gap-0.5 h-3.5 shrink-0" aria-hidden="true">
+            <span
+              className={`w-0.5 rounded-full bg-amber-300 ${
+                voicePreview.isPlaying ? 'h-3.5 animate-pulse' : 'h-2'
+              }`}
+            />
+            <span
+              className={`w-0.5 rounded-full bg-sky-300 ${
+                voicePreview.isPlaying ? 'h-2.5 animate-pulse' : 'h-3'
+              }`}
+            />
+            <span
+              className={`w-0.5 rounded-full bg-amber-300 ${
+                voicePreview.isPlaying ? 'h-3.5 animate-pulse' : 'h-1.5'
+              }`}
+            />
+          </span>
+
+          <span className="text-[11px] font-semibold text-slate-100 whitespace-nowrap truncate">
+            {t('voice.opponentSpeaking', {
+              sec: Math.max(1, Math.round(voicePreview.durationMs / 1000)),
+            })}
+          </span>
+
+          {onClickVoicePreviewPlay && (
+            <button
+              type="button"
+              onClick={onClickVoicePreviewPlay}
+              data-testid="voice-preview-play-btn"
+              className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-bold transition-all active:scale-[0.95] whitespace-nowrap shrink-0 cursor-pointer ${
+                voicePreview.blockedAutoplay && !voicePreview.isPlaying
+                  ? 'bg-gradient-to-b from-amber-300 to-amber-400 text-slate-950 shadow-[0_0_14px_rgba(245,185,66,0.45)]'
+                  : 'bg-white/14 hover:bg-white/22 border border-white/20 text-amber-200'
+              }`}
+            >
+              {voicePreview.blockedAutoplay && !voicePreview.isPlaying ? (
+                <span>{t('voice.playVoiceBtn')}</span>
+              ) : voicePreview.isPlaying ? (
+                <>
+                  <Pause className="w-3 h-3" />
+                  <Volume2 className="w-3 h-3" />
+                </>
+              ) : (
+                <Play className="w-3 h-3" />
+              )}
+            </button>
+          )}
+        </div>
       )}
 
       <div className="flex items-center gap-2.5 min-w-0 flex-1">
@@ -170,7 +268,13 @@ export function PlayerStrip({
 
         <div className="flex flex-col min-w-0 leading-tight">
           <div className="flex items-center gap-1.5 flex-wrap">
-            <span className="font-display font-bold text-sm sm:text-[15px] tracking-tight text-white whitespace-nowrap truncate max-w-[140px] sm:max-w-[200px]">
+            <span
+              className={`font-display font-bold text-sm sm:text-[15px] tracking-tight text-white whitespace-nowrap truncate ${
+                showVoiceButton || showChatButton || showEmoteButton
+                  ? 'max-w-[105px] sm:max-w-[190px]'
+                  : 'max-w-[140px] sm:max-w-[200px]'
+              }`}
+            >
               {label}
             </span>
 
@@ -253,9 +357,48 @@ export function PlayerStrip({
         </div>
       </div>
 
-      {/* Right-side Quick Emote Button, Live Chat Button & Digital Chess Clock */}
-      {(showEmoteButton || showChatButton || hasClock) && (
-        <div className="flex items-center gap-1.5 shrink-0">
+      {/* Right-side Walkie-Talkie Mic, Live Chat Button, Quick Emote & Digital Chess Clock */}
+      {(showVoiceButton || showEmoteButton || showChatButton || hasClock) && (
+        <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
+          {showVoiceButton && onVoicePointerDown && onVoicePointerUp && onVoicePointerCancel && (
+            <button
+              type="button"
+              disabled={voiceCooldownActive && !isRecordingVoice}
+              onPointerDown={(e) => {
+                e.preventDefault();
+                try {
+                  e.currentTarget.setPointerCapture(e.pointerId);
+                } catch {
+                  // Fallback without pointer capture
+                }
+                onVoicePointerDown();
+              }}
+              onPointerUp={(e) => {
+                e.preventDefault();
+                try {
+                  if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+                    e.currentTarget.releasePointerCapture(e.pointerId);
+                  }
+                } catch {
+                  // Fallback without pointer capture
+                }
+                onVoicePointerUp();
+              }}
+              onPointerCancel={() => onVoicePointerCancel()}
+              onContextMenu={(e) => e.preventDefault()}
+              aria-label={t('voice.holdAria')}
+              title={t('voice.holdToTalkBtn')}
+              data-testid="arena-voice-ptt-btn"
+              className={`touch-none select-none inline-flex items-center justify-center w-8 h-8 sm:w-9 sm:h-9 rounded-xl border transition-all duration-150 cursor-pointer ${
+                isRecordingVoice
+                  ? 'bg-rose-500/35 border-rose-300/80 text-rose-100 scale-105 shadow-[0_0_16px_rgba(244,63,94,0.55)]'
+                  : 'bg-white/[0.08] hover:bg-amber-400/20 border-white/14 hover:border-amber-300/45 text-amber-200 active:scale-[0.94] disabled:opacity-45 disabled:cursor-not-allowed'
+              }`}
+            >
+              <Mic className="w-4 h-4" />
+            </button>
+          )}
+
           {showChatButton && onOpenChat && (
             <button
               type="button"

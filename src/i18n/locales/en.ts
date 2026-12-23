@@ -534,4 +534,28 @@ export const enMessages: Record<TranslationKey, string> = {
   'chat.sendAria': 'Send chat message',
   'chat.cooldownHint': 'Hold on...',
   'chat.previewAria': 'New message from {name}: {text}. Tap to open chat.',
+
+  // Walkie-Talkie / Push-to-Talk Voice Note
+  'voice.holdToTalkBtn': 'Hold to Talk',
+  'voice.holdAria': 'Hold mic button to record a voice note up to 10 seconds',
+  'voice.recordingLabel': 'Recording Voice...',
+  'voice.timerCounter': '{sec}s / 10s',
+  'voice.cancelBtn': 'Cancel',
+  'voice.cancelAria': 'Cancel voice recording',
+  'voice.tooShortToast': 'Hold mic button to record voice',
+  'voice.permissionDeniedToast':
+    'Microphone access denied. Enable mic permission in your device/browser settings.',
+  'voice.unsupportedToast': 'Voice recording is not supported on this device or browser.',
+  'voice.tooLargeToast': 'Voice recording exceeded max size. Try a shorter clip.',
+  'voice.cooldownToast': 'Wait a moment before recording again.',
+  'voice.sendFailedToast': 'Failed to send voice note.',
+  'voice.autoPlayLabel': 'Auto-Play Voice',
+  'voice.autoPlayOnAria': 'Disable auto-play voice notes',
+  'voice.autoPlayOffAria': 'Enable auto-play voice notes',
+  'voice.opponentSpeaking': '🔊 Opponent speaking ({sec}s)',
+  'voice.playVoiceBtn': '▶ Play Voice',
+  'voice.playAria': 'Play voice note ({duration})',
+  'voice.pauseAria': 'Pause voice note ({duration})',
+  'voice.noteLabel': 'Voice Note',
+  'voice.previewAria': 'Voice message from {name} ({sec} seconds)',
 };

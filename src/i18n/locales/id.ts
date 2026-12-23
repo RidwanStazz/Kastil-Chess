@@ -532,4 +532,28 @@ export const idMessages = {
   'chat.sendAria': 'Kirim pesan chat',
   'chat.cooldownHint': 'Tunggu sebentar...',
   'chat.previewAria': 'Pesan baru dari {name}: {text}. Ketuk untuk membuka chat.',
+
+  // Walkie-Talkie / Push-to-Talk Voice Note
+  'voice.holdToTalkBtn': 'Tahan Bicara',
+  'voice.holdAria': 'Tahan tombol mic untuk merekam pesan suara maksimal 10 detik',
+  'voice.recordingLabel': 'Merekam Suara...',
+  'voice.timerCounter': '{sec}s / 10s',
+  'voice.cancelBtn': 'Batal',
+  'voice.cancelAria': 'Batalkan rekaman suara',
+  'voice.tooShortToast': 'Tahan tombol mic untuk merekam suara',
+  'voice.permissionDeniedToast':
+    'Izin mikrofon ditolak. Aktifkan izin mic di pengaturan HP/browser.',
+  'voice.unsupportedToast': 'Perangkat atau browser ini tidak mendukung perekaman suara.',
+  'voice.tooLargeToast': 'Ukuran rekaman suara terlalu besar. Coba rekam lebih singkat.',
+  'voice.cooldownToast': 'Tunggu sebentar sebelum merekam suara lagi.',
+  'voice.sendFailedToast': 'Gagal mengirim voice note.',
+  'voice.autoPlayLabel': 'Auto-Play Suara',
+  'voice.autoPlayOnAria': 'Nonaktifkan auto-play pesan suara',
+  'voice.autoPlayOffAria': 'Aktifkan auto-play pesan suara',
+  'voice.opponentSpeaking': '🔊 Lawan berbicara ({sec}s)',
+  'voice.playVoiceBtn': '▶ Putar Suara',
+  'voice.playAria': 'Putar voice note ({duration})',
+  'voice.pauseAria': 'Jeda voice note ({duration})',
+  'voice.noteLabel': 'Voice Note',
+  'voice.previewAria': 'Pesan suara dari {name} ({sec} detik)',
 } as const;

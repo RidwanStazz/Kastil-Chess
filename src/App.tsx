@@ -30,6 +30,7 @@ import { ProfilePage } from './components/ProfilePage';
 import { PromotionModal } from './components/PromotionModal';
 import { PuzzlePage } from './components/PuzzlePage';
 import { ServerUrlModal } from './components/ServerUrlModal';
+import { VoiceRecordingOverlay } from './components/VoiceRecordingOverlay';
 import { CURATED_PUZZLES } from './data/puzzles';
 import { applyEloUpdate } from './game/accountLogic';
 import {
@@ -76,6 +77,11 @@ import {
   getPlayerColorInRoom,
   LOW_TIME_WARNING_MS,
   mergeRoomChatMessages,
+  mergeRoomVoiceNotes,
+  sanitizeAudioDataUrl,
+  VOICE_COOLDOWN_MS,
+  VOICE_PREVIEW_AUTOPLAY_MS,
+  VOICE_PREVIEW_BLOCKED_MS,
 } from './game/multiplayerLogic';
 import {
   applyCampaignMatchResult,
@@ -88,6 +94,7 @@ import {
   type CampaignMatchOutcomeMeta,
   type OnlineMoveEmitPayload,
 } from './hooks/useChessGame';
+import { useVoiceRecorder, type VoiceRecorderErrorReason } from './hooks/useVoiceRecorder';
 import {
   fetchLeaderboard,
   getConnectionMode,
@@ -110,6 +117,7 @@ import {
   fetchOpenRooms,
   fetchRoomByCode,
   getLocalRoomChatMessages,
+  getLocalRoomVoiceNotes,
   joinRoom,
   offerDraw,
   requestRematch,
@@ -117,6 +125,7 @@ import {
   respondDraw,
   sendEmote,
   sendRoomChat,
+  sendRoomVoice,
   simulateFriendAcceptRematch,
   simulateFriendChatReply,
   simulateFriendEmote,
@@ -124,6 +133,7 @@ import {
   submitOnlineMove,
   subscribeRoomBroadcast,
   subscribeRoomChatBroadcast,
+  subscribeRoomVoiceBroadcast,
 } from './services/multiplayerService';
 import type {
   AuthModalMode,
@@ -140,7 +150,12 @@ import type {
   MatchOutcome,
   PieceColor,
 } from './types/chess';
-import type { MultiplayerRoom, RoomChatMessage, TimeControlSec } from './types/multiplayer';
+import type {
+  MultiplayerRoom,
+  RoomChatMessage,
+  RoomVoiceNote,
+  TimeControlSec,
+} from './types/multiplayer';
 
 export default function App() {
   const { lang, t } = useLanguage();
@@ -295,6 +310,31 @@ export default function App() {
   const seenOpponentChatIdsRef = useRef<Set<string>>(new Set());
   const chatInitializedRoomRef = useRef<string | null>(null);
 
+  // Walkie-Talkie / Push-to-Talk Voice Note state (Multiplayer Online)
+  const [voiceNotes, setVoiceNotes] = useState<RoomVoiceNote[]>([]);
+  const voiceNotesRef = useRef<RoomVoiceNote[]>([]);
+  voiceNotesRef.current = voiceNotes;
+  const [autoPlayVoice, setAutoPlayVoice] = useState(true);
+  const autoPlayVoiceRef = useRef(true);
+  autoPlayVoiceRef.current = autoPlayVoice;
+  const [voiceCooldownActive, setVoiceCooldownActive] = useState(false);
+  const [playingVoiceId, setPlayingVoiceId] = useState<string | null>(null);
+  const [playingProgress, setPlayingProgress] = useState(0);
+  const [voicePreview, setVoicePreview] = useState<{
+    id: string;
+    senderName: string;
+    durationMs: number;
+    isPlaying: boolean;
+    blockedAutoplay: boolean;
+  } | null>(null);
+  const lastSentVoiceAtRef = useRef<number | null>(null);
+  const voiceCooldownTimerRef = useRef<number | null>(null);
+  const voicePreviewTimerRef = useRef<number | null>(null);
+  const seenOpponentVoiceIdsRef = useRef<Set<string>>(new Set());
+  const voiceInitializedRoomRef = useRef<string | null>(null);
+  const activeAudioRef = useRef<HTMLAudioElement | null>(null);
+  const cancelVoiceRecorderRef = useRef<() => void>(() => {});
+
   const [lastSelectedStageId, setLastSelectedStageId] = useState(1);
   const [mobileHistoryOpen, setMobileHistoryOpen] = useState(false);
 
@@ -353,35 +393,72 @@ export default function App() {
     }
   }, []);
 
-  const resetChatTimersAndState = useCallback((clearRoomSeed = true) => {
-    if (chatCooldownTimerRef.current !== null) {
-      window.clearTimeout(chatCooldownTimerRef.current);
-      chatCooldownTimerRef.current = null;
+  const stopVoicePlayback = useCallback(() => {
+    const active = activeAudioRef.current;
+    if (active) {
+      try {
+        active.pause();
+        active.removeAttribute('src');
+        active.load();
+      } catch {
+        // Ignore audio element teardown issues
+      }
+      activeAudioRef.current = null;
     }
-    if (chatPreviewTimerRef.current !== null) {
-      window.clearTimeout(chatPreviewTimerRef.current);
-      chatPreviewTimerRef.current = null;
-    }
-    if (simChatTimerRef.current !== null) {
-      window.clearTimeout(simChatTimerRef.current);
-      simChatTimerRef.current = null;
-    }
-    lastSentChatAtRef.current = null;
-    setChatCooldownActive(false);
-    setChatPreview(null);
-    setChatUnreadCount(0);
-    setChatOpen(false);
-    chatOpenRef.current = false;
-    setChatMessages([]);
-    if (clearRoomSeed) {
-      seenOpponentChatIdsRef.current = new Set();
-      chatInitializedRoomRef.current = null;
-    }
+    setPlayingVoiceId(null);
+    setPlayingProgress(0);
+    setVoicePreview((prev) => (prev ? { ...prev, isPlaying: false } : prev));
   }, []);
+
+  const resetChatTimersAndState = useCallback(
+    (clearRoomSeed = true) => {
+      cancelVoiceRecorderRef.current();
+      stopVoicePlayback();
+      if (chatCooldownTimerRef.current !== null) {
+        window.clearTimeout(chatCooldownTimerRef.current);
+        chatCooldownTimerRef.current = null;
+      }
+      if (chatPreviewTimerRef.current !== null) {
+        window.clearTimeout(chatPreviewTimerRef.current);
+        chatPreviewTimerRef.current = null;
+      }
+      if (simChatTimerRef.current !== null) {
+        window.clearTimeout(simChatTimerRef.current);
+        simChatTimerRef.current = null;
+      }
+      if (voiceCooldownTimerRef.current !== null) {
+        window.clearTimeout(voiceCooldownTimerRef.current);
+        voiceCooldownTimerRef.current = null;
+      }
+      if (voicePreviewTimerRef.current !== null) {
+        window.clearTimeout(voicePreviewTimerRef.current);
+        voicePreviewTimerRef.current = null;
+      }
+      lastSentChatAtRef.current = null;
+      lastSentVoiceAtRef.current = null;
+      setChatCooldownActive(false);
+      setVoiceCooldownActive(false);
+      setChatPreview(null);
+      setVoicePreview(null);
+      setChatUnreadCount(0);
+      setChatOpen(false);
+      chatOpenRef.current = false;
+      setChatMessages([]);
+      setVoiceNotes([]);
+      if (clearRoomSeed) {
+        seenOpponentChatIdsRef.current = new Set();
+        chatInitializedRoomRef.current = null;
+        seenOpponentVoiceIdsRef.current = new Set();
+        voiceInitializedRoomRef.current = null;
+      }
+    },
+    [stopVoicePlayback]
+  );
 
   useEffect(() => {
     return () => {
       clearSimReplyTimer();
+      stopVoicePlayback();
       if (emoteBubbleClearTimerRef.current !== null) {
         window.clearTimeout(emoteBubbleClearTimerRef.current);
       }
@@ -397,8 +474,14 @@ export default function App() {
       if (simChatTimerRef.current !== null) {
         window.clearTimeout(simChatTimerRef.current);
       }
+      if (voiceCooldownTimerRef.current !== null) {
+        window.clearTimeout(voiceCooldownTimerRef.current);
+      }
+      if (voicePreviewTimerRef.current !== null) {
+        window.clearTimeout(voicePreviewTimerRef.current);
+      }
     };
-  }, [clearSimReplyTimer]);
+  }, [clearSimReplyTimer, stopVoicePlayback]);
 
   const refreshLeaderboard = useCallback(async (activeProf?: PlayerProfile | null) => {
     setLeaderboardLoading(true);
@@ -897,6 +980,167 @@ export default function App() {
     []
   );
 
+  const scheduleVoicePreviewClear = useCallback((noteId: string, delayMs: number) => {
+    if (voicePreviewTimerRef.current !== null) {
+      window.clearTimeout(voicePreviewTimerRef.current);
+    }
+    voicePreviewTimerRef.current = window.setTimeout(() => {
+      voicePreviewTimerRef.current = null;
+      setVoicePreview((prev) => (prev && prev.id === noteId ? null : prev));
+    }, delayMs);
+  }, []);
+
+  const playVoiceNote = useCallback(
+    (note: RoomVoiceNote, isAutoPlayAttempt = false) => {
+      const safeAudio = sanitizeAudioDataUrl(note.audioData, 220_000);
+      if (!safeAudio || typeof Audio === 'undefined') return;
+
+      stopVoicePlayback();
+
+      const audio = new Audio(safeAudio);
+      activeAudioRef.current = audio;
+      setPlayingVoiceId(note.id);
+      setPlayingProgress(0);
+      setVoicePreview((prev) =>
+        prev && prev.id === note.id
+          ? { ...prev, isPlaying: true, blockedAutoplay: false }
+          : prev
+      );
+
+      const updateProgress = () => {
+        if (activeAudioRef.current !== audio) return;
+        const duration =
+          Number.isFinite(audio.duration) && audio.duration > 0
+            ? audio.duration
+            : note.durationMs / 1000;
+        if (duration > 0) {
+          setPlayingProgress(Math.min(1, Math.max(0, audio.currentTime / duration)));
+        }
+      };
+
+      const finishPlayback = () => {
+        if (activeAudioRef.current !== audio) return;
+        activeAudioRef.current = null;
+        setPlayingVoiceId(null);
+        setPlayingProgress(0);
+        setVoicePreview((prev) => (prev && prev.id === note.id ? { ...prev, isPlaying: false } : prev));
+        scheduleVoicePreviewClear(note.id, 1200);
+      };
+
+      audio.addEventListener('timeupdate', updateProgress);
+      audio.addEventListener('ended', finishPlayback);
+      audio.addEventListener('error', finishPlayback);
+
+      try {
+        const playResult = audio.play();
+        if (playResult && typeof playResult.then === 'function') {
+          playResult
+            .then(() => {
+              scheduleVoicePreviewClear(
+                note.id,
+                Math.max(VOICE_PREVIEW_AUTOPLAY_MS, note.durationMs + 1500)
+              );
+            })
+            .catch(() => {
+              if (activeAudioRef.current === audio) {
+                activeAudioRef.current = null;
+              }
+              setPlayingVoiceId(null);
+              setPlayingProgress(0);
+              if (isAutoPlayAttempt) {
+                setVoicePreview({
+                  id: note.id,
+                  senderName: note.senderName,
+                  durationMs: note.durationMs,
+                  isPlaying: false,
+                  blockedAutoplay: true,
+                });
+                scheduleVoicePreviewClear(note.id, VOICE_PREVIEW_BLOCKED_MS);
+              } else {
+                setVoicePreview((prev) =>
+                  prev && prev.id === note.id ? { ...prev, isPlaying: false } : prev
+                );
+              }
+            });
+        }
+      } catch {
+        if (activeAudioRef.current === audio) {
+          activeAudioRef.current = null;
+        }
+        setPlayingVoiceId(null);
+        setPlayingProgress(0);
+        if (isAutoPlayAttempt) {
+          setVoicePreview({
+            id: note.id,
+            senderName: note.senderName,
+            durationMs: note.durationMs,
+            isPlaying: false,
+            blockedAutoplay: true,
+          });
+          scheduleVoicePreviewClear(note.id, VOICE_PREVIEW_BLOCKED_MS);
+        }
+      }
+    },
+    [scheduleVoicePreviewClear, stopVoicePlayback]
+  );
+
+  const handleTogglePlayVoice = useCallback(
+    (note: RoomVoiceNote) => {
+      if (playingVoiceId === note.id) {
+        stopVoicePlayback();
+        return;
+      }
+      playVoiceNote(note, false);
+    },
+    [playVoiceNote, playingVoiceId, stopVoicePlayback]
+  );
+
+  const syncIncomingVoiceNotes = useCallback(
+    (incoming: readonly RoomVoiceNote[] | undefined, roomCode: string, notifyIfNew: boolean) => {
+      if (!incoming) return;
+      if (activeRoomRef.current?.roomCode !== roomCode) return;
+
+      setVoiceNotes((prev) => mergeRoomVoiceNotes(prev, incoming));
+
+      const myId = profileRef.current?.id;
+      const newOpponentNotes: RoomVoiceNote[] = [];
+      for (const note of incoming) {
+        if (note.senderId === myId) continue;
+        if (!seenOpponentVoiceIdsRef.current.has(note.id)) {
+          seenOpponentVoiceIdsRef.current.add(note.id);
+          newOpponentNotes.push(note);
+        }
+      }
+
+      if (newOpponentNotes.length === 0 || !notifyIfNew) return;
+
+      if (!chatOpenRef.current) {
+        setChatUnreadCount((c) => c + newOpponentNotes.length);
+      }
+
+      if (chatMutedRef.current) return;
+
+      const latest = newOpponentNotes[newOpponentNotes.length - 1];
+      const shouldAutoPlay =
+        autoPlayVoiceRef.current && (gameRef.current?.soundEnabled ?? true);
+
+      setVoicePreview({
+        id: latest.id,
+        senderName: latest.senderName,
+        durationMs: latest.durationMs,
+        isPlaying: false,
+        blockedAutoplay: false,
+      });
+
+      if (shouldAutoPlay) {
+        playVoiceNote(latest, true);
+      } else {
+        scheduleVoicePreviewClear(latest.id, VOICE_PREVIEW_AUTOPLAY_MS);
+      }
+    },
+    [playVoiceNote, scheduleVoicePreviewClear]
+  );
+
   const startOnlineSession = useCallback(
     (room: MultiplayerRoom) => {
       clearSimReplyTimer();
@@ -912,6 +1156,18 @@ export default function App() {
         }
       }
       chatInitializedRoomRef.current = room.roomCode;
+
+      const existingLocalVoice = getLocalRoomVoiceNotes(room.roomCode);
+      if (existingLocalVoice.length > 0) {
+        setVoiceNotes(existingLocalVoice);
+        const myId = profileRef.current?.id;
+        for (const note of existingLocalVoice) {
+          if (note.senderId !== myId) {
+            seenOpponentVoiceIdsRef.current.add(note.id);
+          }
+        }
+      }
+      voiceInitializedRoomRef.current = room.roomCode;
 
       const myColor =
         getPlayerColorInRoom(room, profileRef.current?.id) ?? room.hostColor;
@@ -1043,8 +1299,10 @@ export default function App() {
   applyIncomingRoomUpdateRef.current = applyIncomingRoomUpdate;
   const syncIncomingChatMessagesRef = useRef(syncIncomingChatMessages);
   syncIncomingChatMessagesRef.current = syncIncomingChatMessages;
+  const syncIncomingVoiceNotesRef = useRef(syncIncomingVoiceNotes);
+  syncIncomingVoiceNotesRef.current = syncIncomingVoiceNotes;
 
-  // Sync waiting room / active online match + live chat via 1.5s polling + BroadcastChannel
+  // Sync waiting room / active online match + live chat & voice notes via 1.5s polling + BroadcastChannel
   useEffect(() => {
     const targetCode =
       waitingRoom?.roomCode ??
@@ -1064,6 +1322,12 @@ export default function App() {
       }
     });
 
+    const unsubscribeVoice = subscribeRoomVoiceBroadcast((code, notes) => {
+      if (code === targetCode) {
+        syncIncomingVoiceNotesRef.current(notes, targetCode, true);
+      }
+    });
+
     const syncNow = () => {
       void fetchRoomByCode(targetCode).then((res) => {
         if (res.ok && res.room) {
@@ -1076,6 +1340,13 @@ export default function App() {
             }
             syncIncomingChatMessagesRef.current(res.messages, targetCode, !isFirstCloudSync);
           }
+          if (res.voiceNotes) {
+            const isFirstVoiceSync = voiceInitializedRoomRef.current !== targetCode;
+            if (isFirstVoiceSync) {
+              voiceInitializedRoomRef.current = targetCode;
+            }
+            syncIncomingVoiceNotesRef.current(res.voiceNotes, targetCode, !isFirstVoiceSync);
+          }
         }
       });
     };
@@ -1086,6 +1357,7 @@ export default function App() {
     return () => {
       unsubscribe();
       unsubscribeChat();
+      unsubscribeVoice();
       window.clearInterval(intervalId);
     };
   }, [
@@ -1737,6 +2009,120 @@ export default function App() {
     },
     [handleUnauthorizedSession, lang, syncIncomingChatMessages, syncRefreshedGuestProfile]
   );
+
+  const handleToggleAutoPlayVoice = useCallback(() => {
+    setAutoPlayVoice((prev) => {
+      const next = !prev;
+      autoPlayVoiceRef.current = next;
+      return next;
+    });
+  }, []);
+
+  const handleSendVoiceNote = useCallback(
+    async (audioDataUrl: string, durationMs: number) => {
+      const currentRoom = activeRoomRef.current;
+      const currentProfile = profileRef.current;
+      if (!currentRoom || !currentProfile) return;
+
+      const nowMs = Date.now();
+      if (
+        lastSentVoiceAtRef.current !== null &&
+        nowMs - lastSentVoiceAtRef.current < VOICE_COOLDOWN_MS
+      ) {
+        showSessionExpiredToast(t('voice.cooldownToast'));
+        return;
+      }
+
+      lastSentVoiceAtRef.current = nowMs;
+      setVoiceCooldownActive(true);
+      if (voiceCooldownTimerRef.current !== null) {
+        window.clearTimeout(voiceCooldownTimerRef.current);
+      }
+      voiceCooldownTimerRef.current = window.setTimeout(() => {
+        voiceCooldownTimerRef.current = null;
+        setVoiceCooldownActive(false);
+      }, VOICE_COOLDOWN_MS);
+
+      const noteId = `voice_${nowMs}_${Math.random().toString(36).slice(2, 9)}`;
+      const optimisticNote: RoomVoiceNote = {
+        id: noteId,
+        roomCode: currentRoom.roomCode,
+        senderId: currentProfile.id,
+        senderName: currentProfile.displayName,
+        audioData: audioDataUrl,
+        durationMs,
+        createdAt: nowMs,
+      };
+      setVoiceNotes((prev) => mergeRoomVoiceNotes(prev, [optimisticNote]));
+
+      const targetCode = currentRoom.roomCode;
+      const res = await sendRoomVoice(
+        targetCode,
+        currentProfile.id,
+        currentProfile.displayName,
+        audioDataUrl,
+        durationMs,
+        noteId
+      );
+      setConnectionMode(res.connectionMode);
+      syncRefreshedGuestProfile(res.guestRefreshedProfile);
+      if (res.unauthorized) {
+        handleUnauthorizedSession({ openLogin: true, setMpErr: true });
+        return;
+      }
+      if (res.ok && res.voiceNotes) {
+        syncIncomingVoiceNotes(res.voiceNotes, targetCode, false);
+      } else if (!res.ok) {
+        showSessionExpiredToast(res.error || t('voice.sendFailedToast'));
+      }
+    },
+    [
+      handleUnauthorizedSession,
+      showSessionExpiredToast,
+      syncIncomingVoiceNotes,
+      syncRefreshedGuestProfile,
+      t,
+    ]
+  );
+
+  const handleVoiceTooShort = useCallback(() => {
+    showSessionExpiredToast(t('voice.tooShortToast'));
+  }, [showSessionExpiredToast, t]);
+
+  const handleVoiceRecorderError = useCallback(
+    (reason: VoiceRecorderErrorReason) => {
+      if (reason === 'permission_denied') {
+        showSessionExpiredToast(t('voice.permissionDeniedToast'));
+      } else if (reason === 'too_large') {
+        showSessionExpiredToast(t('voice.tooLargeToast'));
+      } else if (reason === 'unsupported') {
+        showSessionExpiredToast(t('voice.unsupportedToast'));
+      } else {
+        showSessionExpiredToast(t('voice.sendFailedToast'));
+      }
+    },
+    [showSessionExpiredToast, t]
+  );
+
+  const voiceRecorder = useVoiceRecorder({
+    disabled: screen !== 'playing' || game.mode !== 'online' || !activeRoom || voiceCooldownActive,
+    onRecorded: (audioDataUrl, durationMs) => {
+      void handleSendVoiceNote(audioDataUrl, durationMs);
+    },
+    onTooShort: handleVoiceTooShort,
+    onError: handleVoiceRecorderError,
+  });
+  cancelVoiceRecorderRef.current = voiceRecorder.cancelHold;
+
+  const handleClickVoicePreviewPlay = useCallback(() => {
+    if (!voicePreview) return;
+    const matched = voiceNotesRef.current.find((n) => n.id === voicePreview.id);
+    if (matched) {
+      handleTogglePlayVoice(matched);
+    } else {
+      handleOpenChat();
+    }
+  }, [handleOpenChat, handleTogglePlayVoice, voicePreview]);
 
   const handleBackToLobby = useCallback(() => {
     clearSimReplyTimer();
@@ -2432,6 +2818,14 @@ export default function App() {
           onOpenChat={isMe ? handleOpenChat : undefined}
           chatPreview={!isMe && !chatOpen ? chatPreview : null}
           onClickChatPreview={!isMe ? handleOpenChat : undefined}
+          showVoiceButton={isMe}
+          isRecordingVoice={isMe && voiceRecorder.isRecording}
+          voiceCooldownActive={voiceCooldownActive}
+          onVoicePointerDown={isMe ? voiceRecorder.startHold : undefined}
+          onVoicePointerUp={isMe ? voiceRecorder.stopAndSend : undefined}
+          onVoicePointerCancel={isMe ? voiceRecorder.cancelHold : undefined}
+          voicePreview={!isMe && !chatOpen ? voicePreview : null}
+          onClickVoicePreviewPlay={!isMe ? handleClickVoicePreviewPlay : undefined}
         />
       );
     }
@@ -2856,11 +3250,30 @@ export default function App() {
           }
           currentUserId={profile?.id ?? ''}
           messages={chatMessages}
+          voiceNotes={voiceNotes}
           muted={chatMuted}
+          autoPlayVoice={autoPlayVoice}
           cooldownActive={chatCooldownActive}
+          playingVoiceId={playingVoiceId}
+          playingProgress={playingProgress}
+          isRecordingVoice={voiceRecorder.isRecording}
+          voiceCooldownActive={voiceCooldownActive}
           onToggleMute={handleToggleChatMute}
+          onToggleAutoPlayVoice={handleToggleAutoPlayVoice}
           onClose={handleCloseChat}
           onSendMessage={(text) => void handleSendChat(text)}
+          onTogglePlayVoice={handleTogglePlayVoice}
+          onVoicePointerDown={voiceRecorder.startHold}
+          onVoicePointerUp={voiceRecorder.stopAndSend}
+          onVoicePointerCancel={voiceRecorder.cancelHold}
+        />
+      )}
+
+      {isOnlineMode && activeRoom && (
+        <VoiceRecordingOverlay
+          visible={voiceRecorder.isRecording}
+          elapsedMs={voiceRecorder.elapsedMs}
+          onCancel={voiceRecorder.cancelHold}
         />
       )}
 

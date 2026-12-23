@@ -9,14 +9,19 @@ import {
   isValidEmoteContent,
   isValidRoomCode,
   mergeRoomChatMessages,
+  mergeRoomVoiceNotes,
   normalizeRoomChatMessage,
   normalizeRoomCode,
   normalizeRoomMeta,
   normalizeRoomRecord,
+  normalizeRoomVoiceNote,
   normalizeTimeControlSec,
   resolveHostColor,
+  sanitizeAudioDataUrl,
   sanitizeChatText,
   SIMULATED_CHAT_REPLIES,
+  VOICE_MAX_NOTES,
+  VOICE_MIN_DURATION_MS,
 } from '../game/multiplayerLogic';
 import { resolveUnauthorizedAction } from '../game/accountLogic';
 import {
@@ -35,13 +40,16 @@ import type {
   RoomApiResult,
   RoomChatMessage,
   RoomLastMove,
+  RoomVoiceNote,
   TimeControlSec,
 } from '../types/multiplayer';
 
 const LOCAL_ROOMS_STORAGE_KEY = 'kastil_chess_local_rooms_v1';
 const LOCAL_CHAT_STORAGE_KEY = 'kastil_chess_local_chat_v1';
+const LOCAL_VOICE_STORAGE_KEY = 'kastil_chess_local_voice_v1';
 const BROADCAST_CHANNEL_NAME = 'kastil_chess_mp';
 const MAX_STORED_ROOMS = 25;
+const MAX_STORED_VOICE_ROOMS = 8;
 
 const SIMULATED_FRIEND_AI_CONFIG: AiDifficultyConfig = {
   depth: 2,
@@ -101,6 +109,16 @@ function broadcastChatUpdate(roomCode: string, messages: RoomChatMessage[]): voi
   }
 }
 
+function broadcastVoiceUpdate(roomCode: string, voiceNotes: RoomVoiceNote[]): void {
+  const ch = getBroadcastChannel();
+  if (!ch) return;
+  try {
+    ch.postMessage({ type: 'room_voice_updated', roomCode, voiceNotes });
+  } catch {
+    // Ignore channel errors inside restricted WebViews
+  }
+}
+
 export function subscribeRoomBroadcast(
   onUpdate: (room: MultiplayerRoom) => void
 ): () => void {
@@ -133,6 +151,27 @@ export function subscribeRoomChatBroadcast(
         .map((item) => normalizeRoomChatMessage(item))
         .filter((m): m is RoomChatMessage => m !== null);
       onChatUpdate(code, list);
+    }
+  };
+  ch.addEventListener('message', handler);
+  return () => ch.removeEventListener('message', handler);
+}
+
+export function subscribeRoomVoiceBroadcast(
+  onVoiceUpdate: (roomCode: string, voiceNotes: RoomVoiceNote[]) => void
+): () => void {
+  const ch = getBroadcastChannel();
+  if (!ch) return () => {};
+  const handler = (
+    event: MessageEvent<{ type?: string; roomCode?: unknown; voiceNotes?: unknown }>
+  ) => {
+    if (event.data?.type === 'room_voice_updated' && typeof event.data.roomCode === 'string') {
+      const code = normalizeRoomCode(event.data.roomCode);
+      if (!isValidRoomCode(code) || !Array.isArray(event.data.voiceNotes)) return;
+      const list = event.data.voiceNotes
+        .map((item) => normalizeRoomVoiceNote(item))
+        .filter((n): n is RoomVoiceNote => n !== null);
+      onVoiceUpdate(code, list);
     }
   };
   ch.addEventListener('message', handler);
@@ -202,6 +241,74 @@ function appendLocalRoomChatMessage(
   return next;
 }
 
+function loadLocalVoiceMap(): Record<string, RoomVoiceNote[]> {
+  if (typeof window === 'undefined') return {};
+  try {
+    const raw = window.localStorage.getItem(LOCAL_VOICE_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    const out: Record<string, RoomVoiceNote[]> = {};
+    for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+      const code = normalizeRoomCode(k);
+      if (!isValidRoomCode(code) || !Array.isArray(v)) continue;
+      out[code] = mergeRoomVoiceNotes(
+        [],
+        v
+          .map((item) => normalizeRoomVoiceNote(item))
+          .filter((n): n is RoomVoiceNote => n !== null),
+        VOICE_MAX_NOTES
+      );
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+function saveLocalVoiceMap(map: Record<string, RoomVoiceNote[]>): void {
+  if (typeof window === 'undefined') return;
+  const sorted = Object.entries(map)
+    .sort((a, b) => {
+      const lastA = a[1][a[1].length - 1]?.createdAt ?? 0;
+      const lastB = b[1][b[1].length - 1]?.createdAt ?? 0;
+      return lastB - lastA;
+    })
+    .slice(0, MAX_STORED_VOICE_ROOMS);
+  try {
+    window.localStorage.setItem(LOCAL_VOICE_STORAGE_KEY, JSON.stringify(Object.fromEntries(sorted)));
+  } catch {
+    try {
+      window.localStorage.setItem(
+        LOCAL_VOICE_STORAGE_KEY,
+        JSON.stringify(Object.fromEntries(sorted.slice(0, 2)))
+      );
+    } catch {
+      // Ignore storage quota issues
+    }
+  }
+}
+
+export function getLocalRoomVoiceNotes(roomCode: string): RoomVoiceNote[] {
+  const code = normalizeRoomCode(roomCode);
+  if (!isValidRoomCode(code)) return [];
+  const map = loadLocalVoiceMap();
+  return map[code] ?? [];
+}
+
+function appendLocalRoomVoiceNote(
+  roomCode: string,
+  note: RoomVoiceNote
+): RoomVoiceNote[] {
+  const code = normalizeRoomCode(roomCode);
+  const map = loadLocalVoiceMap();
+  const next = mergeRoomVoiceNotes(map[code] ?? [], [note], VOICE_MAX_NOTES);
+  map[code] = next;
+  saveLocalVoiceMap(map);
+  broadcastVoiceUpdate(code, next);
+  return next;
+}
+
 function loadLocalRooms(): MultiplayerRoom[] {
   if (typeof window === 'undefined') return [];
   try {
@@ -249,6 +356,8 @@ interface RoomCloudPayload extends Record<string, unknown> {
   rematchRoom?: unknown;
   message?: unknown;
   messages?: unknown[];
+  voiceNote?: unknown;
+  voiceNotes?: unknown[];
 }
 
 async function runAuthenticatedRoomRequest(
@@ -337,6 +446,7 @@ export async function fetchRoomByCode(codeRaw: string): Promise<RoomApiResult> {
     error?: string;
     room?: unknown;
     messages?: unknown[];
+    voiceNotes?: unknown[];
   }>(`/api/rooms?code=${encodeURIComponent(code)}`, { method: 'GET' });
 
   if (cloud.reachable && cloud.data) {
@@ -359,7 +469,15 @@ export async function fetchRoomByCode(codeRaw: string): Promise<RoomApiResult> {
             .filter((m): m is RoomChatMessage => m !== null)
         )
       : [];
-    return { ok: true, connectionMode: 'cloud', room, messages };
+    const voiceNotes = Array.isArray(cloud.data.voiceNotes)
+      ? mergeRoomVoiceNotes(
+          [],
+          cloud.data.voiceNotes
+            .map((v) => normalizeRoomVoiceNote(v))
+            .filter((v): v is RoomVoiceNote => v !== null)
+        )
+      : [];
+    return { ok: true, connectionMode: 'cloud', room, messages, voiceNotes };
   }
 
   const local = loadLocalRooms().find((r) => r.roomCode === code) ?? null;
@@ -367,7 +485,8 @@ export async function fetchRoomByCode(codeRaw: string): Promise<RoomApiResult> {
     return { ok: false, error: 'Room tidak ditemukan di lokal.', connectionMode: 'local' };
   }
   const messages = getLocalRoomChatMessages(code);
-  return { ok: true, connectionMode: 'local', room: local, messages };
+  const voiceNotes = getLocalRoomVoiceNotes(code);
+  return { ok: true, connectionMode: 'local', room: local, messages, voiceNotes };
 }
 
 export async function createRoom(
@@ -1232,6 +1351,167 @@ export function simulateFriendChatReply(
   };
   const messages = appendLocalRoomChatMessage(code, msg);
   return { message: msg, messages };
+}
+
+export async function sendRoomVoice(
+  roomCode: string,
+  senderId: string,
+  senderName: string,
+  audioDataRaw: string,
+  durationMsRaw: number,
+  clientNoteId?: string
+): Promise<RoomApiResult> {
+  const code = normalizeRoomCode(roomCode);
+  const cleanAudio = sanitizeAudioDataUrl(audioDataRaw, 220_000);
+  const durationMs = Math.min(10500, Math.round(Number(durationMsRaw) || 0));
+
+  if (!isValidRoomCode(code) || !cleanAudio || durationMs < VOICE_MIN_DURATION_MS) {
+    return {
+      ok: false,
+      error: 'Data voice note tidak valid.',
+      connectionMode: getConnectionMode(),
+    };
+  }
+
+  const noteId =
+    clientNoteId && clientNoteId.trim().length >= 6
+      ? clientNoteId.trim().slice(0, 64)
+      : `voice_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`;
+
+  const { cloud, unauthorized, guestRefreshedProfile } = await runAuthenticatedRoomRequest({
+    action: 'send_voice',
+    roomCode: code,
+    audioData: cleanAudio,
+    durationMs,
+    id: noteId,
+  });
+
+  if (unauthorized) {
+    return {
+      ok: false,
+      unauthorized: true,
+      status: 401,
+      error: cloud.data?.error || 'Sesi login berakhir, silakan masuk kembali.',
+      connectionMode: 'cloud',
+      guestRefreshedProfile,
+    };
+  }
+
+  if (cloud.reachable && cloud.data) {
+    if (!cloud.data.ok) {
+      return {
+        ok: false,
+        status: cloud.status,
+        error: cloud.data.error || 'Gagal mengirim voice note.',
+        connectionMode: 'cloud',
+        guestRefreshedProfile,
+      };
+    }
+    const voiceNote = normalizeRoomVoiceNote(cloud.data.voiceNote) ?? undefined;
+    const voiceNotes = Array.isArray(cloud.data.voiceNotes)
+      ? mergeRoomVoiceNotes(
+          [],
+          cloud.data.voiceNotes
+            .map((v) => normalizeRoomVoiceNote(v))
+            .filter((v): v is RoomVoiceNote => v !== null)
+        )
+      : voiceNote
+        ? [voiceNote]
+        : undefined;
+    return {
+      ok: true,
+      connectionMode: 'cloud',
+      voiceNote,
+      voiceNotes,
+      guestRefreshedProfile,
+    };
+  }
+
+  const existing = loadLocalRooms().find((r) => r.roomCode === code);
+  if (!existing) {
+    return { ok: false, error: 'Room tidak ditemukan.', connectionMode: 'local' };
+  }
+
+  const localNote: RoomVoiceNote = {
+    id: noteId,
+    roomCode: code,
+    senderId,
+    senderName: senderName.trim().slice(0, 48) || 'Player',
+    audioData: cleanAudio,
+    durationMs,
+    createdAt: Date.now(),
+  };
+  const voiceNotes = appendLocalRoomVoiceNote(code, localNote);
+  return {
+    ok: true,
+    connectionMode: 'local',
+    voiceNote: localNote,
+    voiceNotes,
+  };
+}
+
+export function createSimulatedVoiceDataUrl(durationMs = 1200): string {
+  const sampleRate = 8000;
+  const clampedMs = Math.max(500, Math.min(3000, Math.round(durationMs)));
+  const numSamples = Math.floor((sampleRate * clampedMs) / 1000);
+  const buffer = new Uint8Array(44 + numSamples);
+  const view = new DataView(buffer.buffer);
+
+  const writeAscii = (offset: number, str: string) => {
+    for (let i = 0; i < str.length; i += 1) {
+      buffer[offset + i] = str.charCodeAt(i);
+    }
+  };
+  writeAscii(0, 'RIFF');
+  view.setUint32(4, 36 + numSamples, true);
+  writeAscii(8, 'WAVE');
+  writeAscii(12, 'fmt ');
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true); // PCM
+  view.setUint16(22, 1, true); // Mono
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate, true);
+  view.setUint16(32, 1, true);
+  view.setUint16(34, 8, true); // 8-bit unsigned PCM
+  writeAscii(36, 'data');
+  view.setUint32(40, numSamples, true);
+
+  for (let i = 0; i < numSamples; i += 1) {
+    const t = i / sampleRate;
+    const freq = t < clampedMs / 2000 ? 523.25 : 659.25;
+    const env = Math.sin(Math.PI * Math.min(1, i / numSamples));
+    const sample = Math.round(128 + 38 * env * Math.sin(2 * Math.PI * freq * t));
+    buffer[44 + i] = Math.max(0, Math.min(255, sample));
+  }
+
+  let binary = '';
+  for (let i = 0; i < buffer.length; i += 1) {
+    binary += String.fromCharCode(buffer[i]);
+  }
+  const base64 = typeof btoa === 'function' ? btoa(binary) : '';
+  return `data:audio/wav;base64,${base64}`;
+}
+
+export function simulateFriendVoiceReply(
+  roomCode: string,
+  durationMs = 1400
+): { voiceNote: RoomVoiceNote; voiceNotes: RoomVoiceNote[] } | null {
+  const code = normalizeRoomCode(roomCode);
+  const existing = loadLocalRooms().find((r) => r.roomCode === code);
+  if (!existing || !existing.isSimulated || !existing.guestId) return null;
+
+  const nowMs = Date.now();
+  const voiceNote: RoomVoiceNote = {
+    id: `sim_voice_${nowMs}_${Math.random().toString(36).slice(2, 8)}`,
+    roomCode: code,
+    senderId: existing.guestId,
+    senderName: existing.guestName || 'Lawan',
+    audioData: createSimulatedVoiceDataUrl(durationMs),
+    durationMs,
+    createdAt: nowMs,
+  };
+  const voiceNotes = appendLocalRoomVoiceNote(code, voiceNote);
+  return { voiceNote, voiceNotes };
 }
 
 /**

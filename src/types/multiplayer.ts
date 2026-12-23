@@ -67,6 +67,16 @@ export interface RoomChatMessage {
   createdAt: number;
 }
 
+export interface RoomVoiceNote {
+  id: string;
+  roomCode: string;
+  senderId: string;
+  senderName: string;
+  audioData: string;
+  durationMs: number;
+  createdAt: number;
+}
+
 export interface RoomApiResult {
   ok: boolean;
   error?: string;
@@ -77,6 +87,8 @@ export interface RoomApiResult {
   rematchRoom?: MultiplayerRoom;
   message?: RoomChatMessage;
   messages?: RoomChatMessage[];
+  voiceNote?: RoomVoiceNote;
+  voiceNotes?: RoomVoiceNote[];
   guestRefreshedProfile?: PlayerProfile;
 }
 

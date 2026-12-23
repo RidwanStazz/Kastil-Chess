@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   buildInviteRoomUrl,
   buildSearchWithoutRoomParam,
+  buildUnifiedChatTimeline,
   buildWhatsAppShareUrl,
   canSendChatMessage,
   canSendEmote,
@@ -17,6 +18,8 @@ import {
   formatClockMs,
   formatTimeControlLabel,
   formatUnreadBadgeCount,
+  formatVoiceDuration,
+  formatVoiceSecondsDecimal,
   generateRoomCode,
   getOpponentInfoInRoom,
   getPlayerColorInRoom,
@@ -25,13 +28,18 @@ import {
   isValidEmoteContent,
   isValidRoomCode,
   mergeRoomChatMessages,
+  mergeRoomVoiceNotes,
   normalizeRoomChatMessage,
   normalizeRoomCode,
   normalizeRoomMeta,
   normalizeRoomRecord,
+  normalizeRoomVoiceNote,
   normalizeTimeControlSec,
   parseLastMoveJson,
+  sanitizeAudioDataUrl,
   sanitizeChatText,
+  selectSupportedAudioMimeType,
+  VOICE_MAX_NOTES,
 } from './multiplayerLogic';
 import { normalizeServerUrl, validateServerUrl } from '../config/api';
 
@@ -273,4 +281,105 @@ test('chat sanitization, cooldown, normalization, deduplication, and formatting 
   assert.equal(capped.length, CHAT_MAX_MESSAGES);
   assert.equal(capped[0].id, 'bulk_10');
   assert.equal(capped[capped.length - 1].id, `bulk_${CHAT_MAX_MESSAGES + 9}`);
+});
+
+test('voice note MIME selection, audio data URL sanitization, 15-note cap, and unified timeline work cleanly', () => {
+  // MIME selection respects iOS/Android priority: audio/mp4 -> audio/webm;codecs=opus -> audio/webm -> ''
+  assert.equal(selectSupportedAudioMimeType((m) => m === 'audio/mp4' || m === 'audio/webm'), 'audio/mp4');
+  assert.equal(
+    selectSupportedAudioMimeType((m) => m === 'audio/webm;codecs=opus' || m === 'audio/webm'),
+    'audio/webm;codecs=opus'
+  );
+  assert.equal(selectSupportedAudioMimeType((m) => m === 'audio/webm'), 'audio/webm');
+  assert.equal(selectSupportedAudioMimeType(() => false), '');
+  assert.equal(selectSupportedAudioMimeType(undefined), '');
+
+  const validWebm = 'data:audio/webm;codecs=opus;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAgD4AAAB9AQACABAAZGF0YQAAAAA=';
+  const validMp4 = 'data:audio/mp4;base64,AAAAIGZ0eXBpc29tAAACAGlzb21pc28yYXZjMW1wNDE=';
+  assert.equal(sanitizeAudioDataUrl(validWebm), validWebm);
+  assert.equal(sanitizeAudioDataUrl(validMp4), validMp4);
+  assert.equal(sanitizeAudioDataUrl('data:text/html;base64,PHNjcmlwdD5hbGVydCgxKTwvc2NyaXB0Pg=='), null);
+  assert.equal(sanitizeAudioDataUrl('javascript:alert(1)'), null);
+  assert.equal(sanitizeAudioDataUrl('data:audio/webm;base64,not valid base64!'), null);
+  assert.equal(sanitizeAudioDataUrl('data:audio/webm;base64,' + 'A'.repeat(215_000), 210_000), null);
+
+  assert.equal(formatVoiceDuration(0), '0:00');
+  assert.equal(formatVoiceDuration(450), '0:01');
+  assert.equal(formatVoiceDuration(4200), '0:04');
+  assert.equal(formatVoiceDuration(10000), '0:10');
+  assert.equal(formatVoiceSecondsDecimal(0), '0.0');
+  assert.equal(formatVoiceSecondsDecimal(3450), '3.5');
+  assert.equal(formatVoiceSecondsDecimal(12500), '10.0');
+
+  const normVoice = normalizeRoomVoiceNote({
+    id: 'voice_1',
+    room_code: 'kst842',
+    sender_id: 'u2',
+    sender_name: 'Sinta',
+    audio_data: validMp4,
+    duration_ms: 3600,
+    created_at: 3000,
+  });
+  assert.deepEqual(normVoice, {
+    id: 'voice_1',
+    roomCode: 'KST842',
+    senderId: 'u2',
+    senderName: 'Sinta',
+    audioData: validMp4,
+    durationMs: 3600,
+    createdAt: 3000,
+  });
+  // Reject too-short (< 400ms) or malicious URI
+  assert.equal(
+    normalizeRoomVoiceNote({
+      id: 'v_short',
+      room_code: 'KST842',
+      sender_id: 'u2',
+      audio_data: validMp4,
+      duration_ms: 250,
+      created_at: 3000,
+    }),
+    null
+  );
+  assert.equal(
+    normalizeRoomVoiceNote({
+      id: 'v_bad',
+      room_code: 'KST842',
+      sender_id: 'u2',
+      audio_data: 'data:text/plain;base64,SGVsbG8=',
+      duration_ms: 1000,
+      created_at: 3000,
+    }),
+    null
+  );
+
+  // Merge deduplicates and caps at 15 voice notes
+  const bulkVoice = Array.from({ length: VOICE_MAX_NOTES + 5 }, (_, idx) => ({
+    id: `v_${idx}`,
+    roomCode: 'KST842',
+    senderId: 'u1',
+    senderName: 'A',
+    audioData: validMp4,
+    durationMs: 1500,
+    createdAt: 5000 + idx * 100,
+  }));
+  const mergedVoice = mergeRoomVoiceNotes([], bulkVoice);
+  assert.equal(mergedVoice.length, VOICE_MAX_NOTES);
+  assert.equal(mergedVoice[0].id, 'v_5');
+  assert.equal(mergedVoice[mergedVoice.length - 1].id, `v_${VOICE_MAX_NOTES + 4}`);
+
+  // Chronological timeline interleaves text + voice accurately
+  const timeline = buildUnifiedChatTimeline(
+    [
+      { id: 't1', roomCode: 'KST842', senderId: 'u1', senderName: 'A', text: 'Halo', createdAt: 1000 },
+      { id: 't2', roomCode: 'KST842', senderId: 'u2', senderName: 'B', text: 'Siap', createdAt: 3000 },
+    ],
+    [
+      { id: 'v1', roomCode: 'KST842', senderId: 'u2', senderName: 'B', audioData: validMp4, durationMs: 2000, createdAt: 2000 },
+    ]
+  );
+  assert.deepEqual(
+    timeline.map((item) => `${item.kind}:${item.id}`),
+    ['text:t1', 'voice:v1', 'text:t2']
+  );
 });

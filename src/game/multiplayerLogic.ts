@@ -8,6 +8,7 @@ import type {
   RoomLastMove,
   RoomMeta,
   RoomStatus,
+  RoomVoiceNote,
   TimeControlSec,
 } from '../types/multiplayer';
 
@@ -22,6 +23,20 @@ export const CHAT_MAX_LENGTH = 200;
 export const CHAT_COOLDOWN_MS = 1000;
 export const CHAT_PREVIEW_DISPLAY_MS = 3500;
 export const CHAT_MAX_MESSAGES = 50;
+export const VOICE_MAX_DURATION_MS = 10_000;
+export const VOICE_MIN_DURATION_MS = 400;
+export const VOICE_MAX_DATA_URL_LENGTH = 210_000;
+export const VOICE_MAX_NOTES = 15;
+export const VOICE_COOLDOWN_MS = 1000;
+export const VOICE_AUDIO_BITRATE = 20_000;
+export const VOICE_PREVIEW_AUTOPLAY_MS = 4500;
+export const VOICE_PREVIEW_BLOCKED_MS = 7000;
+export const VOICE_PREFERRED_MIME_TYPES = [
+  'audio/mp4',
+  'audio/webm;codecs=opus',
+  'audio/webm',
+  '',
+] as const;
 export const LOW_TIME_WARNING_MS = 15_000;
 
 export const CHAT_QUICK_REPLIES = {
@@ -279,6 +294,140 @@ export function formatUnreadBadgeCount(count: number): string | null {
   const whole = Math.floor(count);
   if (whole > 9) return '9+';
   return String(whole);
+}
+
+export function selectSupportedAudioMimeType(
+  isTypeSupported?: (mime: string) => boolean
+): string {
+  if (typeof isTypeSupported !== 'function') return '';
+  for (const mime of VOICE_PREFERRED_MIME_TYPES) {
+    if (!mime) return '';
+    try {
+      if (isTypeSupported(mime)) return mime;
+    } catch {
+      // Ignore probe error and try next codec
+    }
+  }
+  return '';
+}
+
+export function sanitizeAudioDataUrl(
+  raw: unknown,
+  maxLength: number = VOICE_MAX_DATA_URL_LENGTH
+): string | null {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (trimmed.length < 32 || trimmed.length > maxLength) return null;
+  const commaIdx = trimmed.indexOf(',');
+  if (commaIdx <= 0) return null;
+  const header = trimmed.slice(0, commaIdx);
+  const base64Payload = trimmed.slice(commaIdx + 1).replace(/\s+/g, '');
+  if (
+    !/^data:audio\/(?:mp4|webm|ogg|mpeg|mp3|aac|wav|x-wav|x-m4a|3gpp)(?:;[a-z0-9=._+-]+)*;base64$/i.test(
+      header
+    )
+  ) {
+    return null;
+  }
+  if (!base64Payload || base64Payload.length > maxLength) return null;
+  if (!/^[A-Za-z0-9+/=]+$/.test(base64Payload)) return null;
+  return `${header},${base64Payload}`;
+}
+
+export function normalizeRoomVoiceNote(raw: unknown): RoomVoiceNote | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const r = raw as Record<string, unknown>;
+  const idRaw = r.id;
+  const roomRaw = r.roomCode ?? r.room_code;
+  const senderIdRaw = r.senderId ?? r.sender_id;
+  const senderNameRaw = r.senderName ?? r.sender_name;
+  const audioData = sanitizeAudioDataUrl(r.audioData ?? r.audio_data, 220_000);
+  const durationRaw = Number(r.durationMs ?? r.duration_ms);
+  const createdAt = Number(r.createdAt ?? r.created_at);
+
+  if (typeof idRaw !== 'string' || !idRaw.trim()) return null;
+  if (typeof roomRaw !== 'string') return null;
+  const roomCode = normalizeRoomCode(roomRaw);
+  if (!isValidRoomCode(roomCode)) return null;
+  if (typeof senderIdRaw !== 'string' || !senderIdRaw.trim()) return null;
+  if (!audioData) return null;
+  if (!Number.isFinite(durationRaw) || durationRaw < VOICE_MIN_DURATION_MS) return null;
+  if (!Number.isFinite(createdAt) || createdAt <= 0) return null;
+
+  return {
+    id: idRaw.trim().slice(0, 64),
+    roomCode,
+    senderId: senderIdRaw.trim().slice(0, 128),
+    senderName:
+      typeof senderNameRaw === 'string' && senderNameRaw.trim()
+        ? senderNameRaw.trim().slice(0, 48)
+        : 'Player',
+    audioData,
+    durationMs: Math.min(10500, Math.round(durationRaw)),
+    createdAt: Math.floor(createdAt),
+  };
+}
+
+export function mergeRoomVoiceNotes(
+  existing: readonly RoomVoiceNote[],
+  incoming: readonly RoomVoiceNote[],
+  maxCount: number = VOICE_MAX_NOTES
+): RoomVoiceNote[] {
+  const map = new Map<string, RoomVoiceNote>();
+  for (const note of existing) {
+    map.set(note.id, note);
+  }
+  for (const note of incoming) {
+    map.set(note.id, note);
+  }
+  const merged = Array.from(map.values()).sort((a, b) => a.createdAt - b.createdAt);
+  if (merged.length > maxCount) {
+    return merged.slice(merged.length - maxCount);
+  }
+  return merged;
+}
+
+export function formatVoiceDuration(durationMs: number): string {
+  if (!Number.isFinite(durationMs) || durationMs <= 0) return '0:00';
+  const totalSec = Math.max(1, Math.min(60, Math.round(durationMs / 1000)));
+  const mins = Math.floor(totalSec / 60);
+  const secs = totalSec % 60;
+  return `${mins}:${String(secs).padStart(2, '0')}`;
+}
+
+export function formatVoiceSecondsDecimal(elapsedMs: number): string {
+  if (!Number.isFinite(elapsedMs) || elapsedMs <= 0) return '0.0';
+  const clamped = Math.min(VOICE_MAX_DURATION_MS, Math.max(0, elapsedMs));
+  return (clamped / 1000).toFixed(1);
+}
+
+export type ChatTimelineItem =
+  | { kind: 'text'; id: string; createdAt: number; message: RoomChatMessage }
+  | { kind: 'voice'; id: string; createdAt: number; voiceNote: RoomVoiceNote };
+
+export function buildUnifiedChatTimeline(
+  messages: readonly RoomChatMessage[],
+  voiceNotes: readonly RoomVoiceNote[]
+): ChatTimelineItem[] {
+  const items: ChatTimelineItem[] = [
+    ...messages.map((message) => ({
+      kind: 'text' as const,
+      id: message.id,
+      createdAt: message.createdAt,
+      message,
+    })),
+    ...voiceNotes.map((voiceNote) => ({
+      kind: 'voice' as const,
+      id: voiceNote.id,
+      createdAt: voiceNote.createdAt,
+      voiceNote,
+    })),
+  ];
+  return items.sort((a, b) => {
+    if (a.createdAt !== b.createdAt) return a.createdAt - b.createdAt;
+    if (a.kind !== b.kind) return a.kind === 'text' ? -1 : 1;
+    return a.id.localeCompare(b.id);
+  });
 }
 
 export function generateRoomCode(length = 6): string {

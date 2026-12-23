@@ -11,6 +11,11 @@ const EMOTE_COOLDOWN_MS = 2000;
 const CHAT_COOLDOWN_MS = 1000;
 const CHAT_MAX_LENGTH = 200;
 const CHAT_FETCH_LIMIT = 50;
+const VOICE_COOLDOWN_MS = 1000;
+const VOICE_MAX_DATA_URL_LENGTH = 220000;
+const VOICE_MIN_DURATION_MS = 400;
+const VOICE_MAX_DURATION_MS = 10500;
+const VOICE_FETCH_LIMIT = 15;
 const TIMEOUT_TOLERANCE_MS = 500;
 
 interface RoomRow {
@@ -64,6 +69,16 @@ interface RoomMessageRow {
   sender_id: string;
   sender_name: string;
   text: string;
+  created_at: number;
+}
+
+interface RoomVoiceNoteRow {
+  id: string;
+  room_code: string;
+  sender_id: string;
+  sender_name: string;
+  audio_data: string;
+  duration_ms: number;
   created_at: number;
 }
 
@@ -157,6 +172,7 @@ function parseMetaJson(raw: string | null | undefined): RoomMeta {
 
 let roomMetaTableReady = false;
 let roomMessagesTableReady = false;
+let roomVoiceNotesTableReady = false;
 
 async function ensureRoomMetaTable(db: Env['DB']): Promise<void> {
   if (roomMetaTableReady) return;
@@ -193,6 +209,29 @@ async function ensureRoomMessagesTable(db: Env['DB']): Promise<void> {
   roomMessagesTableReady = true;
 }
 
+async function ensureRoomVoiceNotesTable(db: Env['DB']): Promise<void> {
+  if (roomVoiceNotesTableReady) return;
+  await db
+    .prepare(
+      `CREATE TABLE IF NOT EXISTS room_voice_notes (
+         id TEXT PRIMARY KEY,
+         room_code TEXT NOT NULL,
+         sender_id TEXT NOT NULL,
+         sender_name TEXT NOT NULL,
+         audio_data TEXT NOT NULL,
+         duration_ms INTEGER NOT NULL,
+         created_at INTEGER NOT NULL
+       )`
+    )
+    .run();
+  await db
+    .prepare(
+      'CREATE INDEX IF NOT EXISTS idx_room_voice_notes_room_created ON room_voice_notes(room_code, created_at)'
+    )
+    .run();
+  roomVoiceNotesTableReady = true;
+}
+
 function sanitizeChatText(raw: unknown): string | null {
   if (typeof raw !== 'string') return null;
   const cleaned = raw
@@ -200,6 +239,26 @@ function sanitizeChatText(raw: unknown): string | null {
     .trim();
   if (!cleaned) return null;
   return cleaned.slice(0, CHAT_MAX_LENGTH);
+}
+
+function sanitizeAudioDataUrl(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (trimmed.length < 32 || trimmed.length > VOICE_MAX_DATA_URL_LENGTH) return null;
+  const commaIdx = trimmed.indexOf(',');
+  if (commaIdx <= 0) return null;
+  const header = trimmed.slice(0, commaIdx);
+  const base64Payload = trimmed.slice(commaIdx + 1).replace(/\s+/g, '');
+  if (
+    !/^data:audio\/(?:mp4|webm|ogg|mpeg|mp3|aac|wav|x-wav|x-m4a|3gpp)(?:;[a-z0-9=._+-]+)*;base64$/i.test(
+      header
+    )
+  ) {
+    return null;
+  }
+  if (!base64Payload || base64Payload.length > VOICE_MAX_DATA_URL_LENGTH) return null;
+  if (!/^[A-Za-z0-9+/=]+$/.test(base64Payload)) return null;
+  return `${header},${base64Payload}`;
 }
 
 function normalizeMessageId(raw: unknown): string {
@@ -229,6 +288,28 @@ async function getRecentRoomMessages(
     )
     .bind(roomCode, CHAT_FETCH_LIMIT)
     .all<RoomMessageRow>();
+  return res.results ?? [];
+}
+
+async function getRecentRoomVoiceNotes(
+  db: Env['DB'],
+  roomCode: string
+): Promise<RoomVoiceNoteRow[]> {
+  await ensureRoomVoiceNotesTable(db);
+  const res = await db
+    .prepare(
+      `SELECT id, room_code, sender_id, sender_name, audio_data, duration_ms, created_at
+       FROM (
+         SELECT id, room_code, sender_id, sender_name, audio_data, duration_ms, created_at
+         FROM room_voice_notes
+         WHERE room_code = ?1
+         ORDER BY created_at DESC
+         LIMIT ?2
+       )
+       ORDER BY created_at ASC`
+    )
+    .bind(roomCode, VOICE_FETCH_LIMIT)
+    .all<RoomVoiceNoteRow>();
   return res.results ?? [];
 }
 
@@ -423,8 +504,11 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
     return jsonResponse({ ok: false, error: 'Room tidak ditemukan.' }, 404);
   }
 
-  const messages = await getRecentRoomMessages(env.DB, code);
-  return jsonResponse({ ok: true, room, messages });
+  const [messages, voiceNotes] = await Promise.all([
+    getRecentRoomMessages(env.DB, code),
+    getRecentRoomVoiceNotes(env.DB, code),
+  ]);
+  return jsonResponse({ ok: true, room, messages, voiceNotes });
 };
 
 export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
@@ -976,6 +1060,101 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
 
     const messages = await getRecentRoomMessages(env.DB, code);
     return jsonResponse({ ok: true, message: saved, messages }, 201);
+  }
+
+  if (action === 'send_voice') {
+    const code = normalizeCode(body.roomCode ?? body.room_code ?? body.code);
+    const audioData = sanitizeAudioDataUrl(body.audioData ?? body.audio_data);
+    const rawDuration = Number(body.durationMs ?? body.duration_ms);
+    if (!code) {
+      return jsonResponse({ ok: false, error: 'Kode room tidak valid.' }, 400);
+    }
+    if (!audioData) {
+      return jsonResponse({ ok: false, error: 'Format atau ukuran rekaman suara tidak valid.' }, 400);
+    }
+    if (!Number.isFinite(rawDuration) || rawDuration < VOICE_MIN_DURATION_MS) {
+      return jsonResponse({ ok: false, error: 'Durasi rekaman terlalu singkat.' }, 400);
+    }
+    const durationMs = Math.min(VOICE_MAX_DURATION_MS, Math.round(rawDuration));
+
+    const room = await getRoomWithMeta(env.DB, code);
+    if (!room) {
+      return jsonResponse({ ok: false, error: 'Room tidak ditemukan.' }, 404);
+    }
+    if (room.host_id !== user.id && room.guest_id !== user.id) {
+      return jsonResponse({ ok: false, error: 'Kamu bukan pemain dalam room ini.' }, 403);
+    }
+
+    await ensureRoomVoiceNotesTable(env.DB);
+    const noteId = normalizeMessageId(body.id);
+
+    const existingVoice = await env.DB.prepare(
+      'SELECT id, room_code, sender_id, sender_name, audio_data, duration_ms, created_at FROM room_voice_notes WHERE id = ?1'
+    )
+      .bind(noteId)
+      .first<RoomVoiceNoteRow>();
+
+    if (existingVoice && existingVoice.room_code === code && existingVoice.sender_id === user.id) {
+      const voiceNotes = await getRecentRoomVoiceNotes(env.DB, code);
+      return jsonResponse({ ok: true, voiceNote: existingVoice, voiceNotes });
+    }
+
+    const lastBySender = await env.DB.prepare(
+      'SELECT created_at FROM room_voice_notes WHERE room_code = ?1 AND sender_id = ?2 ORDER BY created_at DESC LIMIT 1'
+    )
+      .bind(code, user.id)
+      .first<{ created_at: number }>();
+
+    if (lastBySender && nowMs - lastBySender.created_at < VOICE_COOLDOWN_MS) {
+      return jsonResponse(
+        { ok: false, error: 'Tunggu sebentar sebelum mengirim voice note lagi.' },
+        429
+      );
+    }
+
+    const safeSenderName =
+      typeof user.display_name === 'string' && user.display_name.trim()
+        ? user.display_name.trim().slice(0, 48)
+        : 'Player';
+
+    await env.DB.prepare(
+      `INSERT OR IGNORE INTO room_voice_notes (id, room_code, sender_id, sender_name, audio_data, duration_ms, created_at)
+       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)`
+    )
+      .bind(noteId, code, user.id, safeSenderName, audioData, durationMs, nowMs)
+      .run();
+
+    // Auto-prune oldest clips so max 15 voice notes remain per room
+    await env.DB.prepare(
+      `DELETE FROM room_voice_notes
+       WHERE room_code = ?1
+         AND id NOT IN (
+           SELECT id FROM room_voice_notes
+           WHERE room_code = ?1
+           ORDER BY created_at DESC
+           LIMIT ?2
+         )`
+    )
+      .bind(code, VOICE_FETCH_LIMIT)
+      .run();
+
+    const saved =
+      (await env.DB.prepare(
+        'SELECT id, room_code, sender_id, sender_name, audio_data, duration_ms, created_at FROM room_voice_notes WHERE id = ?1'
+      )
+        .bind(noteId)
+        .first<RoomVoiceNoteRow>()) ?? {
+        id: noteId,
+        room_code: code,
+        sender_id: user.id,
+        sender_name: safeSenderName,
+        audio_data: audioData,
+        duration_ms: durationMs,
+        created_at: nowMs,
+      };
+
+    const voiceNotes = await getRecentRoomVoiceNotes(env.DB, code);
+    return jsonResponse({ ok: true, voiceNote: saved, voiceNotes }, 201);
   }
 
   if (action === 'resign' || action === 'cancel') {
