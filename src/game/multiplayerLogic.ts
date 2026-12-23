@@ -43,6 +43,36 @@ export function buildInviteRoomUrl(origin: string, roomCode: string): string {
 }
 
 /**
+ * Builds a WhatsApp share deep link containing the invite message and room URL.
+ */
+export function buildWhatsAppShareUrl(inviteMessage: string, inviteUrl: string): string {
+  const combined = `${inviteMessage.trim()} ${inviteUrl.trim()}`.trim();
+  return `https://wa.me/?text=${encodeURIComponent(combined)}`;
+}
+
+/**
+ * Detects mobile browsers (Android/iOS) or Capacitor native WebView wrappers.
+ */
+export function isMobileOrCapacitorEnvironment(
+  userAgent: string,
+  hasCapacitor: boolean
+): boolean {
+  if (hasCapacitor) return true;
+  return /Android|iPhone|iPad|iPod/i.test(userAgent);
+}
+
+/**
+ * Checks if a rejected Share API promise was intentionally cancelled by the user.
+ */
+export function isShareCancellationError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const name = 'name' in err ? String((err as { name?: unknown }).name ?? '') : '';
+  if (name === 'AbortError') return true;
+  const message = 'message' in err ? String((err as { message?: unknown }).message ?? '') : '';
+  return /cancel/i.test(message);
+}
+
+/**
  * Extracts and validates a 6-character ?room=XXXXXX invite code from URL search string.
  */
 export function extractInviteRoomCodeFromSearch(search: string): string | null {

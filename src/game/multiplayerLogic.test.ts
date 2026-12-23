@@ -3,10 +3,13 @@ import assert from 'node:assert/strict';
 import {
   buildInviteRoomUrl,
   buildSearchWithoutRoomParam,
+  buildWhatsAppShareUrl,
   extractInviteRoomCodeFromSearch,
   generateRoomCode,
   getOpponentInfoInRoom,
   getPlayerColorInRoom,
+  isMobileOrCapacitorEnvironment,
+  isShareCancellationError,
   isValidRoomCode,
   normalizeRoomCode,
   normalizeRoomRecord,
@@ -33,6 +36,33 @@ test('invite deep-link URL builder and ?room= parser work safely', () => {
   assert.equal(extractInviteRoomCodeFromSearch('?foo=bar'), null);
   assert.equal(buildSearchWithoutRoomParam('?room=KST842'), '');
   assert.equal(buildSearchWithoutRoomParam('?foo=1&room=KST842&bar=2'), '?foo=1&bar=2');
+});
+
+test('WhatsApp share URL, mobile/Capacitor detection, and cancel detection work cleanly', () => {
+  const waUrl = buildWhatsAppShareUrl('Ayo mabar!', 'https://kastil.pages.dev/?room=KST842');
+  assert.equal(
+    waUrl,
+    `https://wa.me/?text=${encodeURIComponent('Ayo mabar! https://kastil.pages.dev/?room=KST842')}`
+  );
+  assert.equal(
+    isMobileOrCapacitorEnvironment('Mozilla/5.0 (Linux; Android 14)', false),
+    true
+  );
+  assert.equal(
+    isMobileOrCapacitorEnvironment('Mozilla/5.0 (iPhone; CPU iPhone OS 18_0)', false),
+    true
+  );
+  assert.equal(
+    isMobileOrCapacitorEnvironment('Mozilla/5.0 (Windows NT 10.0; Win64; x64)', false),
+    false
+  );
+  assert.equal(
+    isMobileOrCapacitorEnvironment('Mozilla/5.0 (Windows NT 10.0; Win64; x64)', true),
+    true
+  );
+  assert.equal(isShareCancellationError({ name: 'AbortError' }), true);
+  assert.equal(isShareCancellationError(new Error('Share canceled')), true);
+  assert.equal(isShareCancellationError(new Error('Network failed')), false);
 });
 
 test('parseLastMoveJson validates coordinates and promotion pieces safely', () => {

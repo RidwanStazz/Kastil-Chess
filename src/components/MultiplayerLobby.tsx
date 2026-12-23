@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import {
   Check,
   ChevronLeft,
@@ -6,6 +6,7 @@ import {
   Globe,
   Loader2,
   LogIn,
+  MessageCircle,
   PlusCircle,
   RefreshCw,
   Settings,
@@ -17,6 +18,9 @@ import {
 import { formatShortElo } from '../game/accountLogic';
 import {
   buildInviteRoomUrl,
+  buildWhatsAppShareUrl,
+  isMobileOrCapacitorEnvironment,
+  isShareCancellationError,
   normalizeRoomCode,
 } from '../game/multiplayerLogic';
 import { translateServiceMessage } from '../i18n/i18nLogic';
@@ -68,7 +72,27 @@ export function MultiplayerLobby({
   const [colorPref, setColorPref] = useState<ColorPreference>('w');
   const [joinCode, setJoinCode] = useState('');
   const [copied, setCopied] = useState(false);
-  const [inviteToastVisible, setInviteToastVisible] = useState(false);
+  const [inviteToastMessage, setInviteToastMessage] = useState<string | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+      }
+    };
+  }, []);
+
+  const showInviteToast = (message: string) => {
+    setInviteToastMessage(message);
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+    }
+    toastTimerRef.current = window.setTimeout(() => {
+      setInviteToastMessage(null);
+      toastTimerRef.current = null;
+    }, 3000);
+  };
 
   const copyTextWithFallback = async (text: string) => {
     try {
@@ -90,6 +114,24 @@ export function MultiplayerLobby({
     }
   };
 
+  const openWhatsAppInvite = async (inviteMessage: string, inviteUrl: string) => {
+    const waUrl = buildWhatsAppShareUrl(inviteMessage, inviteUrl);
+    try {
+      const link = document.createElement('a');
+      link.href = waUrl;
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      link.style.display = 'none';
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+    } catch {
+      // Ignore anchor dispatch failures; clipboard fallback still runs below
+    }
+    await copyTextWithFallback(inviteUrl);
+    showInviteToast(t('mp.openingWhatsAppToast'));
+  };
+
   const handleCopyCode = async () => {
     if (!waitingRoom) return;
     await copyTextWithFallback(waitingRoom.roomCode);
@@ -97,31 +139,84 @@ export function MultiplayerLobby({
     globalThis.setTimeout(() => setCopied(false), 1800);
   };
 
+  const handleShareWhatsApp = async () => {
+    if (!waitingRoom) return;
+    const inviteUrl = buildInviteRoomUrl(window.location.origin, waitingRoom.roomCode);
+    const inviteMessage = t('mp.shareInviteText');
+    await openWhatsAppInvite(inviteMessage, inviteUrl);
+  };
+
   const handleShareInvite = async () => {
     if (!waitingRoom) return;
     const inviteUrl = buildInviteRoomUrl(window.location.origin, waitingRoom.roomCode);
-    const shareTitle = t('mp.shareInviteTitle');
-    const shareText = t('mp.shareInviteText');
+    const inviteMessage = t('mp.shareInviteText');
+    const dialogTitle = t('mp.shareDialogTitle');
 
+    // 1. Priority: Native Capacitor Share Plugin (APK Android / iOS)
+    const cap = (
+      window as unknown as {
+        Capacitor?: {
+          Plugins?: {
+            Share?: {
+              share?: (opts: {
+                title: string;
+                text: string;
+                url: string;
+                dialogTitle?: string;
+              }) => Promise<unknown>;
+            };
+          };
+        };
+      }
+    ).Capacitor;
+
+    if (typeof cap?.Plugins?.Share?.share === 'function') {
+      try {
+        await cap.Plugins.Share.share({
+          title: 'Kastil Chess',
+          text: inviteMessage,
+          url: inviteUrl,
+          dialogTitle,
+        });
+        return;
+      } catch (err) {
+        if (isShareCancellationError(err)) {
+          return;
+        }
+        // Continue to next share fallback if native plugin fails unexpectedly
+      }
+    }
+
+    // 2. Web Share API
     if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
       try {
         await navigator.share({
-          title: shareTitle,
-          text: shareText,
+          title: 'Kastil Chess',
+          text: inviteMessage,
           url: inviteUrl,
         });
         return;
       } catch (err) {
-        if (err instanceof DOMException && err.name === 'AbortError') {
+        if (isShareCancellationError(err)) {
           return;
         }
-        // Fallback to clipboard copy if share fails unexpectedly
+        // Continue to WhatsApp / clipboard fallback if Web Share fails
       }
     }
 
+    // 3. Fallback: Mobile/Capacitor -> Direct WhatsApp + clipboard backup; Desktop -> clipboard
+    const isMobileOrCap = isMobileOrCapacitorEnvironment(
+      typeof navigator !== 'undefined' ? navigator.userAgent : '',
+      Boolean(cap)
+    );
+
+    if (isMobileOrCap) {
+      await openWhatsAppInvite(inviteMessage, inviteUrl);
+      return;
+    }
+
     await copyTextWithFallback(inviteUrl);
-    setInviteToastVisible(true);
-    globalThis.setTimeout(() => setInviteToastVisible(false), 2600);
+    showInviteToast(t('mp.inviteLinkCopied'));
   };
 
   const handleJoinSubmit = (e: FormEvent) => {
@@ -310,6 +405,16 @@ export function MultiplayerLobby({
                 >
                   <Share2 className="w-4 h-4" />
                   <span>{t('mp.shareInviteBtn')}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => void handleShareWhatsApp()}
+                  data-testid="share-whatsapp-btn"
+                  className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-5 py-3 rounded-full text-sm font-semibold bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/40 text-emerald-200 transition-all active:scale-[0.98] cursor-pointer"
+                >
+                  <MessageCircle className="w-4 h-4" />
+                  <span>{t('mp.shareWhatsAppBtn')}</span>
                 </button>
 
                 <button
@@ -544,15 +649,15 @@ export function MultiplayerLobby({
         </div>
       </main>
 
-      {/* Invite Link Copied Toast */}
-      {inviteToastVisible && (
+      {/* Invite Share / Copied Toast */}
+      {inviteToastMessage && (
         <div
           role="status"
           data-testid="invite-copied-toast"
-          className="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 safe-area-bottom inline-flex items-center gap-2 rounded-full backdrop-blur-xl bg-[#162034]/95 border border-amber-300/45 px-5 py-2.5 text-xs sm:text-sm font-semibold text-white shadow-[0_18px_42px_-12px_rgba(0,0,0,0.8)] animate-modal-pop whitespace-nowrap"
+          className="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 safe-area-bottom inline-flex items-center gap-2 rounded-full backdrop-blur-xl bg-[#162034]/95 border border-amber-300/45 px-5 py-2.5 text-xs sm:text-sm font-semibold text-white shadow-[0_18px_42px_-12px_rgba(0,0,0,0.8)] animate-modal-pop whitespace-nowrap max-w-[92vw]"
         >
           <Check className="w-4 h-4 text-emerald-300 shrink-0" />
-          <span>{t('mp.inviteLinkCopied')}</span>
+          <span className="truncate">{inviteToastMessage}</span>
         </div>
       )}
     </div>
