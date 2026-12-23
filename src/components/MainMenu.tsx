@@ -2,6 +2,7 @@ import { ChevronRight, Globe, Star, Swords, Trophy, User, Users } from 'lucide-r
 import { formatShortElo } from '../game/accountLogic';
 import type { ConnectionMode, PlayerProfile } from '../types/account';
 import { PlayerAvatar } from './PlayerAvatar';
+import { PWAInstallBanner } from './PWAInstallBanner';
 
 interface MainMenuProps {
   clearedStages: number;
@@ -274,6 +275,8 @@ export function MainMenu({
               </span>
             </button>
           </div>
+
+          <PWAInstallBanner />
         </div>
       </main>
     </div>
