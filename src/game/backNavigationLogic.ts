@@ -15,6 +15,8 @@ export interface BackNavigationSnapshot {
   hasMobileHistory: boolean;
   hasPromotionModal: boolean;
   hasGameOverModal: boolean;
+  hasReplayScreen?: boolean;
+  hasPuzzlePlayView?: boolean;
 }
 
 export type BackAction =
@@ -28,6 +30,8 @@ export type BackAction =
   | 'close_mobile_history'
   | 'close_promotion_modal'
   | 'close_game_over_modal'
+  | 'close_replay_screen'
+  | 'puzzle_back_to_list'
   | 'prompt_leave_match'
   | 'cancel_waiting_room'
   | 'go_to_lobby_after_game'
@@ -52,6 +56,7 @@ export function resolveSystemBackAction(state: BackNavigationSnapshot): BackActi
   if (state.hasIosGuideModal) return 'close_ios_guide_modal';
   if (state.hasPromotionModal) return 'close_promotion_modal';
   if (state.hasMobileHistory) return 'close_mobile_history';
+  if (state.hasReplayScreen) return 'close_replay_screen';
   if (state.screen === 'playing' && state.hasGameOverModal) {
     return 'close_game_over_modal';
   }
@@ -68,11 +73,16 @@ export function resolveSystemBackAction(state: BackNavigationSnapshot): BackActi
     return 'cancel_waiting_room';
   }
 
+  if (state.screen === 'puzzle' && state.hasPuzzlePlayView) {
+    return 'puzzle_back_to_list';
+  }
+
   // Priority 3: Sub-pages return to Main Menu
   if (
     state.screen === 'campaign' ||
     state.screen === 'profile' ||
-    state.screen === 'multiplayer'
+    state.screen === 'multiplayer' ||
+    state.screen === 'puzzle'
   ) {
     return 'go_to_menu';
   }

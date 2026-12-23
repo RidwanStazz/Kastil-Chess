@@ -5,8 +5,10 @@ import {
   Crown,
   Edit3,
   Globe,
+  History,
   LogIn,
   LogOut,
+  Play,
   RefreshCw,
   Settings,
   Shield,
@@ -19,9 +21,12 @@ import {
 import { calculateWinRate, formatShortElo } from '../game/accountLogic';
 import { AVATAR_OPTIONS } from '../game/avatars';
 import {
-  getRankBadgeTranslation,
-  translateServiceMessage,
-} from '../i18n/i18nLogic';
+  formatShortHistoryDate,
+  getOpponentNameFromRecord,
+  type MatchHistoryRecord,
+} from '../game/matchHistory';
+import { getRankTier } from '../game/rankTier';
+import { translateServiceMessage } from '../i18n/i18nLogic';
 import { useLanguage } from '../i18n/LanguageContext';
 import type { TranslationKey } from '../i18n/types';
 import type {
@@ -34,6 +39,7 @@ import type {
 import { LanguageSwitcher } from './LanguageSwitcher';
 import { MarkOneSignatureBadge } from './MarkOneBrand';
 import { PlayerAvatar } from './PlayerAvatar';
+import { RankBadge } from './RankBadge';
 
 interface ProfilePageProps {
   profile: PlayerProfile | null;
@@ -44,6 +50,8 @@ interface ProfilePageProps {
   totalStages: number;
   leaderboard: LeaderboardEntry[];
   leaderboardLoading: boolean;
+  matchHistory: MatchHistoryRecord[];
+  onOpenReplay: (record: MatchHistoryRecord) => void;
   onBack: () => void;
   onOpenAuth: (mode: AuthModalMode) => void;
   onOpenServerSettings?: () => void;
@@ -62,6 +70,8 @@ export function ProfilePage({
   totalStages,
   leaderboard,
   leaderboardLoading,
+  matchHistory,
+  onOpenReplay,
   onBack,
   onOpenAuth,
   onOpenServerSettings,
@@ -71,7 +81,7 @@ export function ProfilePage({
   onRefreshLeaderboard,
 }: ProfilePageProps) {
   const { lang, t } = useLanguage();
-  const [activeTab, setActiveTab] = useState<'profile' | 'leaderboard'>('profile');
+  const [activeTab, setActiveTab] = useState<'profile' | 'leaderboard' | 'history'>('profile');
   const [editingName, setEditingName] = useState(false);
   const [nameDraft, setNameDraft] = useState(profile?.displayName ?? '');
   const [saveMessageKey, setSaveMessageKey] = useState<
@@ -118,6 +128,7 @@ export function ProfilePage({
   const winRate = profile ? calculateWinRate(profile.wins, profile.draws, profile.losses) : 0;
   const totalGames = profile ? profile.wins + profile.draws + profile.losses : 0;
   const localizedSaveError = translateServiceMessage(lang, saveError);
+  const rankTierInfo = getRankTier(profile?.elo ?? 800);
 
   return (
     <div
@@ -192,19 +203,19 @@ export function ProfilePage({
       <main className="relative z-10 flex-1 w-full px-3.5 sm:px-6 py-5 sm:py-7 safe-area-bottom">
         <div className="max-w-2xl mx-auto space-y-4">
           {/* Segmented Pill Tabs */}
-          <div className="grid grid-cols-2 gap-1 p-1 rounded-full backdrop-blur-md bg-white/[0.08] border border-white/12">
+          <div className="grid grid-cols-3 gap-1 p-1 rounded-full backdrop-blur-md bg-white/[0.08] border border-white/12">
             <button
               type="button"
               onClick={() => setActiveTab('profile')}
               aria-pressed={activeTab === 'profile'}
-              className={`inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-full text-xs sm:text-sm font-semibold transition-all duration-200 active:scale-[0.98] cursor-pointer ${
+              className={`inline-flex items-center justify-center gap-1.5 py-2.5 px-2 sm:px-4 rounded-full text-xs sm:text-sm font-semibold transition-all duration-200 active:scale-[0.98] cursor-pointer ${
                 activeTab === 'profile'
                   ? 'bg-white text-slate-900 shadow-sm'
                   : 'text-slate-200 hover:bg-white/10'
               }`}
             >
-              <User className="w-4 h-4 shrink-0" />
-              <span>{t('profile.tabProfile')}</span>
+              <User className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
+              <span className="truncate">{t('profile.tabProfile')}</span>
             </button>
 
             <button
@@ -215,16 +226,32 @@ export function ProfilePage({
               }}
               aria-pressed={activeTab === 'leaderboard'}
               data-testid="leaderboard-tab-btn"
-              className={`inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-full text-xs sm:text-sm font-semibold transition-all duration-200 active:scale-[0.98] cursor-pointer ${
+              className={`inline-flex items-center justify-center gap-1.5 py-2.5 px-2 sm:px-4 rounded-full text-xs sm:text-sm font-semibold transition-all duration-200 active:scale-[0.98] cursor-pointer ${
                 activeTab === 'leaderboard'
                   ? 'bg-white text-slate-900 shadow-sm'
                   : 'text-slate-200 hover:bg-white/10'
               }`}
             >
-              <Trophy className="w-4 h-4 shrink-0" />
-              <span className="whitespace-nowrap">
+              <Trophy className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
+              <span className="truncate whitespace-nowrap">
                 {t('profile.tabLeaderboard')}
-                <span className="hidden sm:inline">{t('profile.tabLeaderboardTop')}</span>
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveTab('history')}
+              aria-pressed={activeTab === 'history'}
+              data-testid="history-tab-btn"
+              className={`inline-flex items-center justify-center gap-1.5 py-2.5 px-2 sm:px-4 rounded-full text-xs sm:text-sm font-semibold transition-all duration-200 active:scale-[0.98] cursor-pointer ${
+                activeTab === 'history'
+                  ? 'bg-white text-slate-900 shadow-sm'
+                  : 'text-slate-200 hover:bg-white/10'
+              }`}
+            >
+              <History className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
+              <span className="truncate whitespace-nowrap">
+                {t('profile.tabHistory')}
               </span>
             </button>
           </div>
@@ -239,10 +266,7 @@ export function ProfilePage({
 
                     <div className="flex-1 min-w-0">
                       <div className="flex flex-wrap items-center gap-2 mb-1">
-                        <span className="inline-flex items-center gap-1 rounded-full bg-amber-400/15 border border-amber-300/30 px-2.5 py-0.5 text-[11px] font-semibold text-amber-300">
-                          <Crown className="w-3 h-3" />
-                          {getRankBadgeTranslation(lang, profile.elo)}
-                        </span>
+                        <RankBadge elo={profile.elo} size="md" />
                         {profile.isGuest ? (
                           <span className="inline-flex items-center gap-1 rounded-full bg-sky-400/15 border border-sky-300/30 px-2.5 py-0.5 text-[11px] font-medium text-sky-200">
                             <Sparkles className="w-3 h-3" />
@@ -365,6 +389,64 @@ export function ProfilePage({
                   </div>
                 </section>
               )}
+
+              {/* Rank Tier Progress Bar Card */}
+              <section
+                data-testid="rank-progress-card"
+                className="rounded-3xl backdrop-blur-md bg-white/[0.06] border border-white/10 p-4 sm:p-5 shadow-lg space-y-3"
+              >
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <div>
+                    <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                      {t('rank.tierHeader')}
+                    </p>
+                    <p className="font-display font-bold text-sm sm:text-base text-white mt-0.5">
+                      {rankTierInfo.isMaxTier
+                        ? t('rank.maxTier')
+                        : t('rank.progressToNext', {
+                            needed: rankTierInfo.eloToNext,
+                            tier: t(`rank.tier.${rankTierInfo.nextTier!.id}` as TranslationKey),
+                          })}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span className="font-mono text-xs font-bold text-amber-300 tabular-nums">
+                      {formatShortElo(rankTierInfo.elo)} {t('common.elo')}
+                    </span>
+                    <RankBadge elo={rankTierInfo.elo} size="sm" />
+                  </div>
+                </div>
+
+                <div
+                  role="progressbar"
+                  aria-valuenow={rankTierInfo.progressPct}
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  aria-label={
+                    rankTierInfo.isMaxTier
+                      ? t('rank.maxTier')
+                      : t('rank.progressAria', {
+                          tier: t(`rank.tier.${rankTierInfo.nextTier!.id}` as TranslationKey),
+                          pct: rankTierInfo.progressPct,
+                        })
+                  }
+                  className={`h-2.5 w-full rounded-full border overflow-hidden ${rankTierInfo.barTrackClass}`}
+                >
+                  <div
+                    className={`h-full rounded-full transition-all duration-500 ${rankTierInfo.barClass}`}
+                    style={{ width: `${rankTierInfo.progressPct}%` }}
+                  />
+                </div>
+
+                <div className="flex items-center justify-between text-[11px] font-mono text-slate-400 tabular-nums">
+                  <span>{t(`rank.tier.${rankTierInfo.id}` as TranslationKey)}</span>
+                  <span>
+                    {rankTierInfo.isMaxTier
+                      ? t('rank.maxTierSub')
+                      : `${rankTierInfo.progressPct}% • ${formatShortElo(rankTierInfo.nextTier!.minElo)} ELO`}
+                  </span>
+                </div>
+              </section>
 
               {/* App Language Settings Card (iOS Frosted Glass) */}
               <section
@@ -498,7 +580,7 @@ export function ProfilePage({
                 </section>
               )}
             </div>
-          ) : (
+          ) : activeTab === 'leaderboard' ? (
             /* Leaderboard Top Players Tab */
             <section className="rounded-3xl backdrop-blur-md bg-white/[0.06] border border-white/10 p-4 sm:p-5 shadow-lg">
               <div className="flex items-center justify-between gap-2 mb-4">
@@ -544,7 +626,7 @@ export function ProfilePage({
                     return (
                       <li
                         key={entry.id}
-                        className={`flex items-center gap-3 px-3 py-2.5 rounded-2xl border transition-all ${
+                        className={`flex items-center gap-2.5 sm:gap-3 px-3 py-2.5 rounded-2xl border transition-all ${
                           isMe
                             ? 'bg-amber-400/12 border-amber-300/50 shadow-[0_8px_22px_-12px_rgba(245,185,66,0.4)]'
                             : 'bg-white/[0.04] border-white/[0.08]'
@@ -563,10 +645,11 @@ export function ProfilePage({
                         />
 
                         <div className="flex-1 min-w-0">
-                          <div className="flex items-center gap-1.5">
-                            <p className="text-sm font-bold text-white truncate">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <p className="text-sm font-bold text-white truncate max-w-[140px] sm:max-w-none">
                               {entry.displayName}
                             </p>
+                            <RankBadge elo={entry.elo} size="sm" />
                             {isMe && (
                               <span className="rounded-full bg-amber-400/25 border border-amber-300/40 px-1.5 py-0.5 text-[10px] font-bold text-amber-200 shrink-0">
                                 {t('common.you')}
@@ -578,7 +661,7 @@ export function ProfilePage({
                               </span>
                             )}
                           </div>
-                          <p className="text-[11px] font-mono tabular-nums text-slate-300/75">
+                          <p className="text-[11px] font-mono tabular-nums text-slate-300/75 mt-0.5">
                             {entry.wins}
                             {t('common.winsShort')} · {entry.draws}
                             {t('common.drawsShort')} · {entry.losses}
@@ -595,6 +678,99 @@ export function ProfilePage({
                     );
                   })}
                 </ol>
+              )}
+            </section>
+          ) : (
+            /* Match History Tab */
+            <section
+              data-testid="match-history-section"
+              className="rounded-3xl backdrop-blur-md bg-white/[0.06] border border-white/10 p-4 sm:p-5 shadow-lg"
+            >
+              <div className="mb-4">
+                <h2 className="font-display font-bold text-lg text-white tracking-tight">
+                  {t('history.title')}
+                </h2>
+                <p className="text-xs text-slate-300/75">{t('history.subtitle')}</p>
+              </div>
+
+              {matchHistory.length === 0 ? (
+                <div className="py-10 px-4 text-center rounded-2xl bg-white/[0.03] border border-white/[0.06]">
+                  <History className="w-8 h-8 text-slate-400/70 mx-auto mb-2.5" />
+                  <p className="text-sm font-semibold text-white">{t('history.emptyTitle')}</p>
+                  <p className="text-xs text-slate-300/75 mt-1 max-w-xs mx-auto">
+                    {t('history.emptySub')}
+                  </p>
+                </div>
+              ) : (
+                <ul className="space-y-2.5">
+                  {matchHistory.map((rec) => {
+                    const opponentLabel =
+                      rec.mode === 'pass_play'
+                        ? `${rec.whiteName} vs ${rec.blackName}`
+                        : t('history.vsLabel', { name: getOpponentNameFromRecord(rec) });
+                    const modeLabel = t(`history.mode.${rec.mode}` as TranslationKey);
+                    const resultLabel = t(`history.result.${rec.result}` as TranslationKey);
+                    const resultClass =
+                      rec.result === 'win'
+                        ? 'bg-emerald-500/18 border-emerald-400/40 text-emerald-200'
+                        : rec.result === 'loss'
+                          ? 'bg-rose-500/18 border-rose-400/40 text-rose-200'
+                          : 'bg-slate-200/12 border-white/20 text-slate-200';
+                    const shortDate = formatShortHistoryDate(rec.dateIso, lang);
+
+                    return (
+                      <li
+                        key={rec.id}
+                        data-testid={`history-row-${rec.id}`}
+                        className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 rounded-2xl bg-white/[0.05] hover:bg-white/[0.08] border border-white/10 transition-colors"
+                      >
+                        <div className="min-w-0 flex-1 space-y-1.5">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span
+                              className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-bold whitespace-nowrap ${resultClass}`}
+                            >
+                              {resultLabel}
+                            </span>
+                            <span className="inline-flex items-center rounded-full bg-white/[0.08] border border-white/12 px-2 py-0.5 text-[10px] font-medium text-slate-200 whitespace-nowrap">
+                              {modeLabel}
+                            </span>
+                            {typeof rec.eloDelta === 'number' && (
+                              <span
+                                className={`inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-mono font-bold tabular-nums whitespace-nowrap ${
+                                  rec.eloDelta > 0
+                                    ? 'bg-emerald-500/15 text-emerald-300'
+                                    : rec.eloDelta < 0
+                                      ? 'bg-rose-500/15 text-rose-300'
+                                      : 'bg-white/10 text-slate-300'
+                                }`}
+                              >
+                                {rec.eloDelta > 0 ? `+${rec.eloDelta}` : rec.eloDelta} {t('common.elo')}
+                              </span>
+                            )}
+                          </div>
+
+                          <p className="font-display font-bold text-sm text-white truncate">
+                            {opponentLabel}
+                          </p>
+
+                          <p className="text-[11px] font-mono text-slate-300/75 tabular-nums">
+                            {shortDate} • {t('history.movesCount', { count: rec.moveCount })}
+                          </p>
+                        </div>
+
+                        <button
+                          type="button"
+                          data-testid={`history-replay-btn-${rec.id}`}
+                          onClick={() => onOpenReplay(rec)}
+                          className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-full font-display font-bold text-xs bg-gradient-to-b from-amber-300 to-amber-400 text-slate-950 hover:from-amber-200 hover:to-amber-300 shadow-[0_8px_20px_-8px_rgba(245,185,66,0.5)] transition-all active:scale-[0.98] cursor-pointer shrink-0 self-end sm:self-center"
+                        >
+                          <Play className="w-3.5 h-3.5 fill-current" />
+                          <span>{t('history.replayBtn')}</span>
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
               )}
             </section>
           )}

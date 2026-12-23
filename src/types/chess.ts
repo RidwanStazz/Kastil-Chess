@@ -2,7 +2,7 @@ export type PieceColor = 'w' | 'b';
 export type PieceType = 'p' | 'n' | 'b' | 'r' | 'q' | 'k';
 export type PromotionPiece = 'q' | 'r' | 'b' | 'n';
 
-export type AppScreen = 'menu' | 'campaign' | 'playing' | 'profile' | 'multiplayer';
+export type AppScreen = 'menu' | 'campaign' | 'playing' | 'profile' | 'multiplayer' | 'puzzle';
 export type GamePhase = 'title' | 'playing' | 'gameover';
 
 /**

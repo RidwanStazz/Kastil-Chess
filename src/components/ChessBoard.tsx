@@ -25,6 +25,7 @@ interface ChessBoardProps {
   activeSlide: ActiveSlideAnimation | null;
   impactFlashSquare: string | null;
   impactEvent: ImpactTriggerPayload | null;
+  hintSquares?: { from?: string; to?: string } | null;
   interactive: boolean;
   onSquareClick: (square: string) => void;
 }
@@ -102,6 +103,7 @@ function ChessBoardBase({
   activeSlide,
   impactFlashSquare,
   impactEvent,
+  hintSquares = null,
   interactive,
   onSquareClick,
 }: ChessBoardProps) {
@@ -256,6 +258,8 @@ function ChessBoardBase({
               const isLastTo = lastMove?.to === cell.square;
               const isCheckKing = checkKingSquare === cell.square;
               const isImpactFlashing = impactFlashSquare === cell.square;
+              const isHintFrom = hintSquares?.from === cell.square;
+              const isHintTo = hintSquares?.to === cell.square;
 
               // Hide static piece while it's actively sliding via overlay
               const hiddenForSlide =
@@ -325,6 +329,19 @@ function ChessBoardBase({
                         backgroundColor: boardThemeConfig.selectedBg,
                         boxShadow: `inset 0 0 0 2px ${boardThemeConfig.selectedRingColor}`,
                       }}
+                    />
+                  )}
+
+                  {/* Puzzle Hint pulsing golden highlight */}
+                  {(isHintFrom || isHintTo) && (
+                    <span
+                      aria-hidden="true"
+                      data-hint-square={isHintTo ? 'to' : 'from'}
+                      className={`pointer-events-none absolute inset-0 z-10 animate-hint-pulse ${
+                        isHintTo
+                          ? 'bg-amber-300/38 ring-2 ring-inset ring-amber-200'
+                          : 'bg-amber-400/35 ring-[3px] ring-inset ring-amber-300'
+                      }`}
                     />
                   )}
 

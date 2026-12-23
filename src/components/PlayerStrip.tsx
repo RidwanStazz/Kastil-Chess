@@ -10,11 +10,13 @@ import type { AvatarId } from '../types/account';
 import type { PieceColor, PieceType } from '../types/chess';
 import { ChessPieceSvg } from './ChessPieceSvg';
 import { PlayerAvatar } from './PlayerAvatar';
+import { RankBadge } from './RankBadge';
 
 interface PlayerStripProps {
   color: PieceColor;
   label: string;
   subtitle?: string;
+  elo?: number;
   avatarUrl?: string;
   playerAvatarId?: AvatarId;
   capturedPieces: PieceType[];
@@ -35,6 +37,7 @@ export function PlayerStrip({
   color,
   label,
   subtitle,
+  elo,
   avatarUrl,
   playerAvatarId,
   capturedPieces,
@@ -136,6 +139,10 @@ export function PlayerStrip({
               <span className="hidden xs:inline-flex sm:inline-flex rounded-full bg-white/10 border border-white/10 px-2 py-0.5 text-[10px] font-medium text-slate-200 whitespace-nowrap tabular-nums">
                 {subtitle}
               </span>
+            )}
+
+            {typeof elo === 'number' && Number.isFinite(elo) && (
+              <RankBadge elo={elo} size="sm" />
             )}
 
             {isWinner && (

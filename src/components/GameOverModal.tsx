@@ -1,15 +1,18 @@
-import { ArrowRight, Crown, Handshake, Home, Loader2, RotateCcw, Star, TrendingUp, Undo2 } from 'lucide-react';
+import { ArrowRight, Crown, Handshake, Home, Loader2, Play, RotateCcw, Star, TrendingUp, Undo2 } from 'lucide-react';
 import { getNextStageId } from '../game/campaignConfig';
 import { useLanguage } from '../i18n/LanguageContext';
 import { getOutcomeTranslation } from '../i18n/i18nLogic';
 import type { GameEndSnapshot } from '../types/chess';
 import { MarkOneWatermark } from './MarkOneBrand';
+import { RankBadge } from './RankBadge';
 
 interface GameOverModalProps {
   snapshot: GameEndSnapshot;
+  playerElo?: number;
   rematchState?: 'idle' | 'requested_by_me' | 'requested_by_opponent';
   rematchLoading?: boolean;
   onRequestRematch?: () => void;
+  onReviewMatch?: () => void;
   onPlayAgain: () => void;
   onNextStage?: (nextStageId: number) => void;
   onBackToMenu: () => void;
@@ -19,9 +22,11 @@ interface GameOverModalProps {
 
 export function GameOverModal({
   snapshot,
+  playerElo,
   rematchState = 'idle',
   rematchLoading = false,
   onRequestRematch,
+  onReviewMatch,
   onPlayAgain,
   onNextStage,
   onBackToMenu,
@@ -286,7 +291,24 @@ export function GameOverModal({
               )}
             </>
           )}
+          {onReviewMatch && snapshot.totalPlies > 0 && (
+            <button
+              type="button"
+              data-testid="gameover-review-btn"
+              onClick={onReviewMatch}
+              className="flex items-center justify-center gap-1.5 w-full py-2.5 px-3 rounded-full font-semibold text-xs bg-sky-500/15 hover:bg-sky-500/24 border border-sky-300/30 text-sky-100 transition-all duration-200 active:scale-[0.98] cursor-pointer"
+            >
+              <Play className="w-3.5 h-3.5" />
+              <span>{t('gameover.reviewMatch')}</span>
+            </button>
+          )}
         </div>
+
+        {(typeof snapshot.newElo === 'number' || typeof playerElo === 'number') && (
+          <div className="mt-4 flex justify-center">
+            <RankBadge elo={snapshot.newElo ?? playerElo ?? 800} size="md" />
+          </div>
+        )}
 
         <MarkOneWatermark />
       </div>

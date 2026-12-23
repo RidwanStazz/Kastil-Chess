@@ -21,13 +21,30 @@ import { ConfirmGlassModal } from './components/ConfirmGlassModal';
 import { GameOverModal } from './components/GameOverModal';
 import { MainMenu } from './components/MainMenu';
 import { AboutMarkOneModal, StudioSplash } from './components/MarkOneBrand';
+import { MatchReplayScreen } from './components/MatchReplayScreen';
 import { MoveHistoryPanel } from './components/MoveHistoryPanel';
 import { MultiplayerLobby } from './components/MultiplayerLobby';
 import { PlayerStrip } from './components/PlayerStrip';
 import { ProfilePage } from './components/ProfilePage';
 import { PromotionModal } from './components/PromotionModal';
+import { PuzzlePage } from './components/PuzzlePage';
 import { ServerUrlModal } from './components/ServerUrlModal';
+import { CURATED_PUZZLES } from './data/puzzles';
 import { applyEloUpdate } from './game/accountLogic';
+import {
+  loadPuzzleProgress,
+  markPuzzleSolved,
+  resetPuzzleStreak,
+  savePuzzleProgress,
+  type PuzzleProgressState,
+} from './game/puzzleLogic';
+import {
+  appendMatchHistory,
+  loadMatchHistory,
+  type MatchHistoryMode,
+  type MatchHistoryRecord,
+  type MatchHistoryResult,
+} from './game/matchHistory';
 import {
   buildCurrentHistoryUrl,
   getCapacitorAppPlugin,
@@ -249,6 +266,43 @@ export default function App() {
 
   const [lastSelectedStageId, setLastSelectedStageId] = useState(1);
   const [mobileHistoryOpen, setMobileHistoryOpen] = useState(false);
+
+  // Match History & Replay Mode state
+  const [matchHistory, setMatchHistory] = useState<MatchHistoryRecord[]>(() =>
+    loadMatchHistory()
+  );
+  const [replayRecord, setReplayRecord] = useState<MatchHistoryRecord | null>(null);
+  const savedCurrentMatchRef = useRef(false);
+  const lastFinishedRecordRef = useRef<MatchHistoryRecord | null>(null);
+
+  // Tactics Puzzle Mode state
+  const [puzzleProgress, setPuzzleProgress] = useState<PuzzleProgressState>(() =>
+    loadPuzzleProgress()
+  );
+  const [activePuzzleId, setActivePuzzleId] = useState<string | null>(null);
+
+  const handlePuzzleSolved = useCallback((puzzleId: string) => {
+    setPuzzleProgress((prev) => {
+      const next = markPuzzleSolved(prev, puzzleId);
+      savePuzzleProgress(next);
+      return next;
+    });
+  }, []);
+
+  const handlePuzzleWrongMove = useCallback(() => {
+    setPuzzleProgress((prev) => {
+      const next = resetPuzzleStreak(prev);
+      if (next !== prev) {
+        savePuzzleProgress(next);
+      }
+      return next;
+    });
+  }, []);
+
+  const handleOpenPuzzles = useCallback(() => {
+    setActivePuzzleId(null);
+    setScreen('puzzle');
+  }, []);
 
   const clearSimReplyTimer = useCallback(() => {
     if (simReplyTimerRef.current !== null) {
@@ -606,6 +660,75 @@ export default function App() {
     onOnlineMatchEnd: handleOnlineMatchEnd,
   });
   gameRef.current = game;
+
+  // Auto-save finished match record (Campaign, Pass & Play, Multiplayer Online)
+  useEffect(() => {
+    if (game.phase !== 'gameover' || !game.gameEndSnapshot) {
+      savedCurrentMatchRef.current = false;
+      return;
+    }
+    if (savedCurrentMatchRef.current) return;
+    const snap = game.gameEndSnapshot;
+    savedCurrentMatchRef.current = true;
+
+    const historyMode: MatchHistoryMode =
+      snap.mode === 'online'
+        ? 'multiplayer'
+        : snap.mode === 'ai'
+          ? 'campaign'
+          : 'pass_play';
+
+    const playerColor: PieceColor = snap.playerColor ?? 'w';
+    let result: MatchHistoryResult = 'draw';
+    if (snap.winner !== null) {
+      result = snap.winner === playerColor ? 'win' : 'loss';
+    }
+
+    let whiteName = t('common.white');
+    let blackName = t('common.black');
+    if (historyMode === 'multiplayer' && activeRoomRef.current) {
+      const opp = getOpponentInfoInRoom(activeRoomRef.current, profileRef.current?.id);
+      const myName = profileRef.current?.displayName ?? t('common.you');
+      const oppName = opp?.name ?? t('common.opponent');
+      whiteName = playerColor === 'w' ? myName : oppName;
+      blackName = playerColor === 'b' ? myName : oppName;
+    } else if (historyMode === 'campaign' && game.activeStage) {
+      const myName = profileRef.current?.displayName ?? t('common.you');
+      const aiName = game.activeStage.name;
+      whiteName = playerColor === 'w' ? myName : aiName;
+      blackName = playerColor === 'b' ? myName : aiName;
+    }
+
+    const recordId =
+      historyMode === 'multiplayer' && snap.roomCode
+        ? `mp-${snap.roomCode}`
+        : `${historyMode}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+
+    const record: MatchHistoryRecord = {
+      id: recordId,
+      dateIso: new Date().toISOString(),
+      mode: historyMode,
+      whiteName,
+      blackName,
+      playerColor,
+      result,
+      endReason: snap.outcome,
+      pgn: game.pgn,
+      movesSan: [...game.historySan],
+      moveCount: Math.ceil(game.historySan.length / 2),
+      eloDelta: snap.eloDelta,
+    };
+
+    lastFinishedRecordRef.current = record;
+    setMatchHistory(appendMatchHistory(record));
+  }, [game.phase, game.gameEndSnapshot, game.activeStage, game.historySan, game.pgn, t]);
+
+  const handleOpenReviewFromGameOver = useCallback(() => {
+    const rec = lastFinishedRecordRef.current;
+    if (rec) {
+      setReplayRecord(rec);
+    }
+  }, []);
 
   const campaignStats = getCampaignSummaryStats(progress);
 
@@ -1413,6 +1536,8 @@ export default function App() {
     hasExitAppModal: exitAppModalOpen,
     hasMobileHistory: mobileHistoryOpen,
     hasPromotionModal: Boolean(game.pendingPromotion),
+    hasReplayScreen: Boolean(replayRecord),
+    hasPuzzlePlayView: screen === 'puzzle' && Boolean(activePuzzleId),
     hasGameOverModal:
       game.phase === 'gameover' && Boolean(game.gameEndSnapshot) && !gameOverDismissed,
   });
@@ -1430,6 +1555,8 @@ export default function App() {
     hasExitAppModal: exitAppModalOpen,
     hasMobileHistory: mobileHistoryOpen,
     hasPromotionModal: Boolean(game.pendingPromotion),
+    hasReplayScreen: Boolean(replayRecord),
+    hasPuzzlePlayView: screen === 'puzzle' && Boolean(activePuzzleId),
     hasGameOverModal:
       game.phase === 'gameover' && Boolean(game.gameEndSnapshot) && !gameOverDismissed,
   };
@@ -1478,6 +1605,12 @@ export default function App() {
         return;
       case 'close_mobile_history':
         setMobileHistoryOpen(false);
+        return;
+      case 'close_replay_screen':
+        setReplayRecord(null);
+        return;
+      case 'puzzle_back_to_list':
+        setActivePuzzleId(null);
         return;
       case 'close_game_over_modal':
         setGameOverDismissed(true);
@@ -1738,6 +1871,13 @@ export default function App() {
     void refreshLeaderboard(null);
   }, [refreshLeaderboard]);
 
+  const replayScreenNode = replayRecord ? (
+    <MatchReplayScreen
+      record={replayRecord}
+      onClose={() => setReplayRecord(null)}
+    />
+  ) : null;
+
   const authModalNode = authModalMode ? (
     <AuthModal
       initialMode={authModalMode}
@@ -1816,6 +1956,10 @@ export default function App() {
           onPassPlayTimeControlChange={setPassPlayTimeControlSec}
           onOpenCampaign={handleOpenCampaign}
           onStartPassAndPlay={handleStartPassAndPlay}
+          onOpenPuzzles={handleOpenPuzzles}
+          puzzleSolvedCount={puzzleProgress.solvedIds.length}
+          puzzleTotalCount={CURATED_PUZZLES.length}
+          puzzleStreak={puzzleProgress.streak}
           onOpenProfile={handleOpenProfile}
           onOpenMultiplayer={handleOpenMultiplayer}
           onOpenAuth={() => setAuthModalMode('login')}
@@ -1875,6 +2019,8 @@ export default function App() {
           totalStages={campaignStats.totalStages}
           leaderboard={leaderboard}
           leaderboardLoading={leaderboardLoading}
+          matchHistory={matchHistory}
+          onOpenReplay={(rec) => setReplayRecord(rec)}
           onBack={handleBackToMenu}
           onOpenAuth={(mode) => setAuthModalMode(mode)}
           onOpenServerSettings={() => setServerUrlModalOpen(true)}
@@ -1883,6 +2029,29 @@ export default function App() {
           onLogout={handleLogout}
           onRefreshLeaderboard={() => void refreshLeaderboard()}
         />
+        {replayScreenNode}
+        {authModalNode}
+        {serverUrlModalNode}
+        {aboutMarkOneNode}
+        {sessionToastNode}
+        {splashNode}
+      </>
+    );
+  }
+
+  if (screen === 'puzzle') {
+    return (
+      <>
+        <PuzzlePage
+          progress={puzzleProgress}
+          activePuzzleId={activePuzzleId}
+          onSelectPuzzle={setActivePuzzleId}
+          onPuzzleSolved={handlePuzzleSolved}
+          onPuzzleWrongMove={handlePuzzleWrongMove}
+          onBackToMenu={handleBackToMenu}
+          onOpenAboutMarkOne={() => setAboutMarkOneOpen(true)}
+        />
+        {replayScreenNode}
         {authModalNode}
         {serverUrlModalNode}
         {aboutMarkOneNode}
@@ -1957,6 +2126,7 @@ export default function App() {
       const subtitle = isMe
         ? `${profile?.elo ?? 800} ${t('common.elo')}`
         : `${opponent?.elo ?? 800} ${t('common.elo')}`;
+      const stripElo = isMe ? (profile?.elo ?? 800) : (opponent?.elo ?? 800);
       const avatarId = isMe ? profile?.avatarId : opponent?.avatarId;
       const clockMs = onlineClockMs
         ? isWhite
@@ -1973,6 +2143,7 @@ export default function App() {
           color={side}
           label={label}
           subtitle={subtitle}
+          elo={stripElo}
           playerAvatarId={avatarId}
           capturedPieces={
             isWhite ? game.capturedSummary.byWhite : game.capturedSummary.byBlack
@@ -2008,6 +2179,11 @@ export default function App() {
       : game.mode === 'ai' && profile
         ? `${profile.elo} ${t('common.elo')}`
         : undefined;
+    const stripElo = isAiSide
+      ? game.activeStage!.ratingEstimate
+      : game.mode === 'ai' && profile
+        ? profile.elo
+        : undefined;
     const localClockForSide =
       game.mode === 'pass-and-play' && localClockMs
         ? isWhite
@@ -2020,6 +2196,7 @@ export default function App() {
         color={side}
         label={label}
         subtitle={subtitle}
+        elo={stripElo}
         avatarUrl={isAiSide ? game.activeStage!.portraitUrl : undefined}
         playerAvatarId={!isAiSide && game.mode === 'ai' && profile ? profile.avatarId : undefined}
         capturedPieces={
@@ -2381,9 +2558,11 @@ export default function App() {
       {game.phase === 'gameover' && game.gameEndSnapshot && !gameOverDismissed && (
         <GameOverModal
           snapshot={game.gameEndSnapshot}
+          playerElo={game.mode !== 'pass-and-play' ? profile?.elo : undefined}
           rematchState={rematchState}
           rematchLoading={rematchActionLoading}
           onRequestRematch={isOnlineMode ? () => void handleRequestRematch() : undefined}
+          onReviewMatch={handleOpenReviewFromGameOver}
           onPlayAgain={isOnlineMode ? handleBackToLobby : handleResetGame}
           onNextStage={handleNextStage}
           onBackToMenu={handleBackToMenu}
@@ -2392,6 +2571,7 @@ export default function App() {
         />
       )}
 
+      {replayScreenNode}
       {authModalNode}
       {serverUrlModalNode}
       {leaveMatchModalNode}

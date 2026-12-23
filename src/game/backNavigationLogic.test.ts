@@ -68,6 +68,12 @@ test('Priority 1 closes any open modal or overlay before navigating', () => {
     ),
     'close_game_over_modal'
   );
+  assert.equal(
+    resolveSystemBackAction(
+      makeSnapshot({ screen: 'profile', hasReplayScreen: true })
+    ),
+    'close_replay_screen'
+  );
 });
 
 test('Priority 2 prompts before leaving active match and cancels waiting room', () => {
@@ -114,6 +120,14 @@ test('Priority 3 returns from sub-pages to Main Menu', () => {
   assert.equal(resolveSystemBackAction(makeSnapshot({ screen: 'campaign' })), 'go_to_menu');
   assert.equal(resolveSystemBackAction(makeSnapshot({ screen: 'profile' })), 'go_to_menu');
   assert.equal(resolveSystemBackAction(makeSnapshot({ screen: 'multiplayer' })), 'go_to_menu');
+  assert.equal(
+    resolveSystemBackAction(makeSnapshot({ screen: 'puzzle', hasPuzzlePlayView: true })),
+    'puzzle_back_to_list'
+  );
+  assert.equal(
+    resolveSystemBackAction(makeSnapshot({ screen: 'puzzle', hasPuzzlePlayView: false })),
+    'go_to_menu'
+  );
 });
 
 test('Priority 4 prompts exit confirmation on Main Menu when no modal is open', () => {

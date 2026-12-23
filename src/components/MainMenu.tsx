@@ -1,4 +1,4 @@
-import { ChevronRight, Clock, Globe, Palette, Star, Swords, Trophy, User, Users } from 'lucide-react';
+import { ChevronRight, Clock, Globe, Palette, Star, Swords, Trophy, User, Users, Zap } from 'lucide-react';
 import { formatShortElo } from '../game/accountLogic';
 import { useCustomization } from '../game/CustomizationContext';
 import { formatTimeControlLabel } from '../game/multiplayerLogic';
@@ -21,6 +21,10 @@ interface MainMenuProps {
   onPassPlayTimeControlChange: (sec: TimeControlSec) => void;
   onOpenCampaign: () => void;
   onStartPassAndPlay: () => void;
+  onOpenPuzzles: () => void;
+  puzzleSolvedCount: number;
+  puzzleTotalCount: number;
+  puzzleStreak: number;
   onOpenProfile: () => void;
   onOpenMultiplayer: () => void;
   onOpenAuth: () => void;
@@ -40,6 +44,10 @@ export function MainMenu({
   onPassPlayTimeControlChange,
   onOpenCampaign,
   onStartPassAndPlay,
+  onOpenPuzzles,
+  puzzleSolvedCount,
+  puzzleTotalCount,
+  puzzleStreak,
   onOpenProfile,
   onOpenMultiplayer,
   onOpenAuth,
@@ -297,6 +305,44 @@ export function MainMenu({
               </div>
             </div>
           </div>
+
+          {/* Tactics Puzzle Featured Glass Card */}
+          <button
+            type="button"
+            onClick={onOpenPuzzles}
+            data-testid="menu-puzzle-card"
+            aria-label={t('menu.puzzleAria')}
+            className="group w-full mt-3.5 flex items-center justify-between gap-3.5 px-5 py-4 rounded-3xl backdrop-blur-md bg-gradient-to-r from-amber-400/[0.11] via-white/[0.07] to-white/[0.05] hover:from-amber-400/[0.17] hover:via-white/[0.1] hover:to-white/[0.08] border border-amber-300/35 hover:border-amber-300/65 shadow-lg ios-glass-card text-left transition-all duration-200 active:scale-[0.98] cursor-pointer"
+          >
+            <div className="flex items-center gap-3.5 min-w-0">
+              <div className="flex items-center justify-center w-12 h-12 rounded-2xl bg-gradient-to-br from-amber-400/30 to-orange-500/15 border border-amber-300/40 text-amber-300 shrink-0 shadow-inner">
+                <Zap className="w-6 h-6" />
+              </div>
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <p className="font-display font-bold text-base sm:text-lg text-white tracking-tight">
+                    {t('menu.puzzleTitle')}
+                  </p>
+                  <span
+                    data-testid="menu-puzzle-progress"
+                    className="inline-flex items-center rounded-full bg-amber-400/18 border border-amber-300/35 px-2.5 py-0.5 text-[11px] font-bold text-amber-200 tabular-nums whitespace-nowrap"
+                  >
+                    {t('menu.puzzleProgress', {
+                      solved: puzzleSolvedCount,
+                      total: puzzleTotalCount,
+                      streak: puzzleStreak,
+                    })}
+                  </span>
+                </div>
+                <p className="text-xs sm:text-sm text-slate-300/80 mt-0.5 leading-snug">
+                  {t('menu.puzzleDesc')}
+                </p>
+              </div>
+            </div>
+            <span className="inline-flex items-center justify-center w-8 h-8 rounded-full bg-white/10 border border-white/10 text-amber-300 group-hover:translate-x-0.5 transition-all duration-200 shrink-0">
+              <ChevronRight className="w-4 h-4" />
+            </span>
+          </button>
 
           {/* Secondary Modes */}
           <div className="w-full grid grid-cols-1 sm:grid-cols-2 gap-3 mt-3.5">

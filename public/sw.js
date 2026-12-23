@@ -1,4 +1,4 @@
-const CACHE_NAME = 'kastil-chess-v4';
+const CACHE_NAME = 'kastil-chess-v5';
 const PRECACHE_URLS = [
   '/',
   '/manifest.json',

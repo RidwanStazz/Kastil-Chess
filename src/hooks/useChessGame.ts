@@ -820,6 +820,8 @@ export function useChessGame(options: UseChessGameOptions = {}) {
     winner,
     capturedSummary,
     movePairs,
+    historySan,
+    pgn: chess.pgn(),
     totalPlies: historySan.length,
     totalCaptures,
     canUndo:
