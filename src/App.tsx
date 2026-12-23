@@ -280,6 +280,8 @@ export default function App() {
     loadPuzzleProgress()
   );
   const [activePuzzleId, setActivePuzzleId] = useState<string | null>(null);
+  const [puzzlePromotionOpen, setPuzzlePromotionOpen] = useState(false);
+  const [puzzleCancelPromoTick, setPuzzleCancelPromoTick] = useState(0);
 
   const handlePuzzleSolved = useCallback((puzzleId: string) => {
     setPuzzleProgress((prev) => {
@@ -300,6 +302,7 @@ export default function App() {
   }, []);
 
   const handleOpenPuzzles = useCallback(() => {
+    setPuzzlePromotionOpen(false);
     setActivePuzzleId(null);
     setScreen('puzzle');
   }, []);
@@ -1508,6 +1511,7 @@ export default function App() {
     setMobileHistoryOpen(false);
     setLeaveMatchModalOpen(false);
     setGameOverDismissed(false);
+    setPuzzlePromotionOpen(false);
     setScreen('menu');
   }, [clearSimReplyTimer, game]);
 
@@ -1535,7 +1539,7 @@ export default function App() {
     hasLeaveMatchModal: leaveMatchModalOpen,
     hasExitAppModal: exitAppModalOpen,
     hasMobileHistory: mobileHistoryOpen,
-    hasPromotionModal: Boolean(game.pendingPromotion),
+    hasPromotionModal: Boolean(game.pendingPromotion) || (screen === 'puzzle' && puzzlePromotionOpen),
     hasReplayScreen: Boolean(replayRecord),
     hasPuzzlePlayView: screen === 'puzzle' && Boolean(activePuzzleId),
     hasGameOverModal:
@@ -1554,7 +1558,7 @@ export default function App() {
     hasLeaveMatchModal: leaveMatchModalOpen,
     hasExitAppModal: exitAppModalOpen,
     hasMobileHistory: mobileHistoryOpen,
-    hasPromotionModal: Boolean(game.pendingPromotion),
+    hasPromotionModal: Boolean(game.pendingPromotion) || (screen === 'puzzle' && puzzlePromotionOpen),
     hasReplayScreen: Boolean(replayRecord),
     hasPuzzlePlayView: screen === 'puzzle' && Boolean(activePuzzleId),
     hasGameOverModal:
@@ -1601,7 +1605,12 @@ export default function App() {
         setIosGuideOpen(false);
         return;
       case 'close_promotion_modal':
-        backActionsRef.current.cancelPromotion();
+        if (backStateRef.current.screen === 'puzzle') {
+          setPuzzleCancelPromoTick((n) => n + 1);
+          setPuzzlePromotionOpen(false);
+        } else {
+          backActionsRef.current.cancelPromotion();
+        }
         return;
       case 'close_mobile_history':
         setMobileHistoryOpen(false);
@@ -2050,6 +2059,8 @@ export default function App() {
           onPuzzleWrongMove={handlePuzzleWrongMove}
           onBackToMenu={handleBackToMenu}
           onOpenAboutMarkOne={() => setAboutMarkOneOpen(true)}
+          onPromotionModalOpenChange={setPuzzlePromotionOpen}
+          cancelPromotionSignal={puzzleCancelPromoTick}
         />
         {replayScreenNode}
         {authModalNode}

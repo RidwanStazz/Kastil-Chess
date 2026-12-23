@@ -1,12 +1,14 @@
 import { Chess, type Square } from 'chess.js';
 import {
   ArrowRight,
+  Check,
   CheckCircle2,
   ChevronLeft,
   Flame,
   Lightbulb,
   List,
   Palette,
+  Play,
   RotateCcw,
   Trophy,
   Zap,
@@ -16,7 +18,9 @@ import {
   CURATED_PUZZLES,
   getNextPuzzle,
   getPuzzleById,
+  getRecommendedPuzzle,
   type ChessPuzzle,
+  type PuzzleDifficulty,
 } from '../data/puzzles';
 import { audioEngine } from '../game/audioEngine';
 import {
@@ -27,23 +31,29 @@ import {
   getCapturedSquare,
   getLegalTargets,
   getShakeIntensityForTier,
+  requiresPromotion,
   squareToGrid,
 } from '../game/chessRules';
 import { useCustomization } from '../game/CustomizationContext';
 import {
   evaluatePuzzleMove,
+  filterPuzzlesByDifficulty,
   parseUciMove,
+  type PuzzleDifficultyFilter,
   type PuzzleProgressState,
 } from '../game/puzzleLogic';
 import type { ImpactTriggerPayload } from '../hooks/useChessGame';
 import { useLanguage } from '../i18n/LanguageContext';
+import type { TranslationKey } from '../i18n/types';
 import type {
   ActiveSlideAnimation,
   LastMoveInfo,
+  PieceColor,
   PromotionPiece,
 } from '../types/chess';
 import { ChessBoard } from './ChessBoard';
 import { MarkOneSignatureBadge } from './MarkOneBrand';
+import { PromotionModal } from './PromotionModal';
 
 interface PuzzlePageProps {
   progress: PuzzleProgressState;
@@ -53,6 +63,50 @@ interface PuzzlePageProps {
   onPuzzleWrongMove: () => void;
   onBackToMenu: () => void;
   onOpenAboutMarkOne?: () => void;
+  onPromotionModalOpenChange?: (open: boolean) => void;
+  cancelPromotionSignal?: number;
+}
+
+const FILTER_TABS: readonly { key: PuzzleDifficultyFilter; labelKey: TranslationKey }[] = [
+  { key: 'all', labelKey: 'puzzle.filterAll' },
+  { key: 'easy', labelKey: 'puzzle.filterEasy' },
+  { key: 'medium', labelKey: 'puzzle.filterMedium' },
+  { key: 'hard', labelKey: 'puzzle.filterHard' },
+  { key: 'expert', labelKey: 'puzzle.filterExpert' },
+];
+
+function getDifficultyBadgeClasses(difficulty: PuzzleDifficulty): string {
+  switch (difficulty) {
+    case 'easy':
+      return 'bg-emerald-500/18 border-emerald-400/40 text-emerald-200';
+    case 'medium':
+      return 'bg-sky-500/18 border-sky-400/40 text-sky-200';
+    case 'hard':
+      return 'bg-amber-400/20 border-amber-300/45 text-amber-200';
+    case 'expert':
+      return 'bg-rose-500/20 border-rose-400/45 text-rose-200';
+  }
+}
+
+function getDifficultyTranslationKey(difficulty: PuzzleDifficulty): TranslationKey {
+  switch (difficulty) {
+    case 'easy':
+      return 'puzzle.diffEasy';
+    case 'medium':
+      return 'puzzle.diffMedium';
+    case 'hard':
+      return 'puzzle.diffHard';
+    case 'expert':
+      return 'puzzle.diffExpert';
+  }
+}
+
+function createSafeChess(fen: string): Chess {
+  try {
+    return new Chess(fen);
+  } catch {
+    return new Chess();
+  }
 }
 
 export function PuzzlePage({
@@ -63,9 +117,13 @@ export function PuzzlePage({
   onPuzzleWrongMove,
   onBackToMenu,
   onOpenAboutMarkOne,
+  onPromotionModalOpenChange,
+  cancelPromotionSignal = 0,
 }: PuzzlePageProps) {
   const { lang, t } = useLanguage();
   const { openSheet: openCustomization } = useCustomization();
+
+  const [difficultyFilter, setDifficultyFilter] = useState<PuzzleDifficultyFilter>('all');
 
   const activePuzzle: ChessPuzzle | null = useMemo(
     () => (activePuzzleId ? getPuzzleById(activePuzzleId) ?? null : null),
@@ -73,8 +131,16 @@ export function PuzzlePage({
   );
 
   const [fen, setFen] = useState<string>(CURATED_PUZZLES[0].fen);
+  const [activeSolution, setActiveSolution] = useState<readonly string[]>(
+    CURATED_PUZZLES[0].solution
+  );
   const [stepIndex, setStepIndex] = useState(0);
   const [selectedSquare, setSelectedSquare] = useState<string | null>(null);
+  const [pendingPromotion, setPendingPromotion] = useState<{
+    from: string;
+    to: string;
+    color: PieceColor;
+  } | null>(null);
   const [lastMove, setLastMove] = useState<LastMoveInfo | null>(null);
   const [status, setStatus] = useState<'playing' | 'waiting_reply' | 'wrong' | 'solved'>('playing');
   const [hintLevel, setHintLevel] = useState<0 | 1 | 2>(0);
@@ -108,8 +174,10 @@ export function PuzzlePage({
     (puzzle: ChessPuzzle) => {
       clearPendingTimers();
       setFen(puzzle.fen);
+      setActiveSolution(puzzle.solution);
       setStepIndex(0);
       setSelectedSquare(null);
+      setPendingPromotion(null);
       setLastMove(null);
       setStatus('playing');
       setHintLevel(0);
@@ -125,11 +193,23 @@ export function PuzzlePage({
       resetToPuzzle(activePuzzle);
     } else {
       clearPendingTimers();
+      setPendingPromotion(null);
     }
     return () => clearPendingTimers();
   }, [activePuzzle, clearPendingTimers, resetToPuzzle]);
 
-  const chess = useMemo(() => new Chess(fen), [fen]);
+  useEffect(() => {
+    onPromotionModalOpenChange?.(Boolean(pendingPromotion));
+  }, [onPromotionModalOpenChange, pendingPromotion]);
+
+  useEffect(() => {
+    if (cancelPromotionSignal > 0) {
+      setPendingPromotion(null);
+      setSelectedSquare(null);
+    }
+  }, [cancelPromotionSignal]);
+
+  const chess = useMemo(() => createSafeChess(fen), [fen]);
   const flipped = activePuzzle ? activePuzzle.sideToMove === 'b' : false;
   const boardCells = useMemo(() => buildBoardCells(chess, flipped), [chess, flipped]);
   const legalTargets = useMemo(
@@ -139,13 +219,18 @@ export function PuzzlePage({
   const inCheck = chess.isCheck();
   const checkKingSquare = inCheck ? findKingSquare(chess, chess.turn()) : null;
 
-  const hintSquares = useMemo(() => {
+  const currentHintParsed = useMemo(() => {
     if (!activePuzzle || hintLevel === 0 || status === 'solved') return null;
-    const expectedUci = activePuzzle.solution[stepIndex];
-    const parsed = expectedUci ? parseUciMove(expectedUci) : null;
-    if (!parsed) return null;
-    return hintLevel >= 2 ? { from: parsed.from, to: parsed.to } : { from: parsed.from };
-  }, [activePuzzle, hintLevel, status, stepIndex]);
+    const expectedUci = activeSolution[stepIndex];
+    return expectedUci ? parseUciMove(expectedUci) : null;
+  }, [activePuzzle, activeSolution, hintLevel, status, stepIndex]);
+
+  const hintSquares = useMemo(() => {
+    if (!currentHintParsed) return null;
+    return hintLevel >= 2
+      ? { from: currentHintParsed.from, to: currentHintParsed.to }
+      : { from: currentHintParsed.from };
+  }, [currentHintParsed, hintLevel]);
 
   const triggerMoveFeedback = useCallback(
     (
@@ -212,7 +297,7 @@ export function PuzzlePage({
 
       if (isCheckmate) {
         const victimColor = move.color === 'w' ? 'b' : 'w';
-        const kingSq = findKingSquare(new Chess(move.after), victimColor);
+        const kingSq = findKingSquare(createSafeChess(move.after), victimColor);
         if (kingSq) {
           const kg = squareToGrid(kingSq, flipped);
           setImpactEvent({
@@ -226,7 +311,7 @@ export function PuzzlePage({
         audioEngine.playCheckmate();
       } else if (isCheck) {
         const victimColor = move.color === 'w' ? 'b' : 'w';
-        const kingSq = findKingSquare(new Chess(move.after), victimColor);
+        const kingSq = findKingSquare(createSafeChess(move.after), victimColor);
         if (kingSq) {
           const kg = squareToGrid(kingSq, flipped);
           setImpactEvent({
@@ -244,10 +329,18 @@ export function PuzzlePage({
   );
 
   const attemptMove = useCallback(
-    (from: string, to: string) => {
+    (from: string, to: string, promotion?: PromotionPiece) => {
       if (!activePuzzle || status !== 'playing') return;
 
-      const evalRes = evaluatePuzzleMove(fen, activePuzzle, stepIndex, from, to, 'q');
+      const evalRes = evaluatePuzzleMove(
+        fen,
+        activePuzzle,
+        stepIndex,
+        from,
+        to,
+        promotion,
+        activeSolution
+      );
       if (!evalRes.legal || !evalRes.move) {
         setSelectedSquare(null);
         return;
@@ -256,7 +349,6 @@ export function PuzzlePage({
       setSelectedSquare(null);
 
       if (!evalRes.correct) {
-        // Show brief wrong move animation + revert after 400ms
         const prevFen = fen;
         const prevLast = lastMove;
         setFen(evalRes.move.after);
@@ -286,9 +378,11 @@ export function PuzzlePage({
         return;
       }
 
-      // Correct move!
       const applied = evalRes.move;
-      const nextChess = new Chess(applied.after);
+      const nextChess = createSafeChess(applied.after);
+      if (evalRes.updatedSolution) {
+        setActiveSolution(evalRes.updatedSolution);
+      }
       setHintLevel(0);
       setFen(applied.after);
       setLastMove({
@@ -310,7 +404,7 @@ export function PuzzlePage({
         return;
       }
 
-      // Mate in 2: play opponent reply after 450ms
+      // Mate in 2 / 3: play opponent reply after 450ms
       if (evalRes.replyUci) {
         const parsedReply = parseUciMove(evalRes.replyUci);
         setStatus('waiting_reply');
@@ -320,12 +414,17 @@ export function PuzzlePage({
             setStatus('playing');
             return;
           }
-          const replyBoard = new Chess(applied.after);
-          const replyMove = replyBoard.move({
-            from: parsedReply.from,
-            to: parsedReply.to,
-            promotion: parsedReply.promotion,
-          });
+          const replyBoard = createSafeChess(applied.after);
+          let replyMove: ReturnType<Chess['move']> | null = null;
+          try {
+            replyMove = replyBoard.move({
+              from: parsedReply.from,
+              to: parsedReply.to,
+              promotion: parsedReply.promotion,
+            });
+          } catch {
+            replyMove = null;
+          }
           if (replyMove) {
             setFen(replyMove.after);
             setLastMove({
@@ -347,12 +446,22 @@ export function PuzzlePage({
         }, 450);
       }
     },
-    [activePuzzle, fen, lastMove, onPuzzleSolved, onPuzzleWrongMove, status, stepIndex, triggerMoveFeedback]
+    [
+      activePuzzle,
+      activeSolution,
+      fen,
+      lastMove,
+      onPuzzleSolved,
+      onPuzzleWrongMove,
+      status,
+      stepIndex,
+      triggerMoveFeedback,
+    ]
   );
 
   const handleSquareClick = useCallback(
     (square: string) => {
-      if (!activePuzzle || status !== 'playing') return;
+      if (!activePuzzle || status !== 'playing' || pendingPromotion) return;
       const piece = chess.get(square as Square);
 
       if (selectedSquare === square) {
@@ -363,6 +472,15 @@ export function PuzzlePage({
       if (selectedSquare) {
         const targets = getLegalTargets(chess, selectedSquare);
         if (targets.some((tgt) => tgt.to === square)) {
+          if (requiresPromotion(chess, selectedSquare, square)) {
+            setSelectedSquare(null);
+            setPendingPromotion({
+              from: selectedSquare,
+              to: square,
+              color: chess.turn(),
+            });
+            return;
+          }
           attemptMove(selectedSquare, square);
           return;
         }
@@ -374,7 +492,17 @@ export function PuzzlePage({
         setSelectedSquare(null);
       }
     },
-    [activePuzzle, attemptMove, chess, selectedSquare, status]
+    [activePuzzle, attemptMove, chess, pendingPromotion, selectedSquare, status]
+  );
+
+  const handleConfirmPromotion = useCallback(
+    (piece: PromotionPiece) => {
+      if (!pendingPromotion) return;
+      const { from, to } = pendingPromotion;
+      setPendingPromotion(null);
+      attemptMove(from, to, piece);
+    },
+    [attemptMove, pendingPromotion]
   );
 
   const handleHintClick = useCallback(() => {
@@ -382,10 +510,19 @@ export function PuzzlePage({
     setHintLevel((prev) => (prev === 0 ? 1 : 2));
   }, [activePuzzle, status]);
 
+  const solvedSet = useMemo(() => new Set(progress.solvedIds), [progress.solvedIds]);
   const solvedCount = progress.solvedIds.length;
   const totalCount = CURATED_PUZZLES.length;
+  const recommendedPuzzle = useMemo(
+    () => getRecommendedPuzzle(progress.solvedIds),
+    [progress.solvedIds]
+  );
+  const filteredPuzzles = useMemo(
+    () => filterPuzzlesByDifficulty(CURATED_PUZZLES, difficultyFilter),
+    [difficultyFilter]
+  );
 
-  // ========== Puzzle List View ==========
+  // ========== 100-Level Puzzle Grid View ==========
   if (!activePuzzle) {
     return (
       <div
@@ -398,7 +535,7 @@ export function PuzzlePage({
         </div>
 
         <header className="sticky top-0 z-30 safe-area-top pb-3 px-3 sm:px-6 backdrop-blur-xl bg-white/[0.06] border-b border-white/10">
-          <div className="max-w-3xl mx-auto grid grid-cols-[1fr_auto_1fr] items-center gap-2">
+          <div className="max-w-4xl mx-auto grid grid-cols-[1fr_auto_1fr] items-center gap-2">
             <div className="flex items-center justify-start">
               <button
                 type="button"
@@ -435,28 +572,46 @@ export function PuzzlePage({
           </div>
         </header>
 
-        <main className="relative z-10 flex-1 w-full px-3.5 sm:px-6 py-5 sm:py-7 safe-area-bottom">
-          <div className="max-w-3xl mx-auto space-y-5">
-            {/* Progress Summary Hero */}
-            <section className="rounded-3xl backdrop-blur-md bg-white/[0.07] border border-white/12 p-5 shadow-lg ios-glass-card flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-              <div className="flex items-center gap-3.5">
-                <div className="flex items-center justify-center w-12 h-12 rounded-2xl bg-gradient-to-br from-amber-400/30 to-orange-500/12 border border-amber-300/40 text-amber-300 shrink-0 shadow-inner">
-                  <Zap className="w-6 h-6" />
+        <main className="relative z-10 flex-1 w-full px-3 sm:px-6 py-4 sm:py-6 safe-area-bottom">
+          <div className="max-w-4xl mx-auto space-y-4">
+            {/* Progress Summary & Continue CTA Hero */}
+            <section className="rounded-3xl backdrop-blur-md bg-white/[0.07] border border-white/12 p-4 sm:p-5 shadow-lg ios-glass-card flex flex-col gap-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3.5">
+                <div className="flex items-center gap-3.5 min-w-0">
+                  <div className="flex items-center justify-center w-12 h-12 rounded-2xl bg-gradient-to-br from-amber-400/30 to-orange-500/12 border border-amber-300/40 text-amber-300 shrink-0 shadow-inner">
+                    <Zap className="w-6 h-6" />
+                  </div>
+                  <div className="min-w-0">
+                    <h2 className="font-display font-bold text-base sm:text-lg text-white tracking-tight">
+                      {t('puzzle.listTitle')}
+                    </h2>
+                    <p className="text-xs text-slate-300/80 mt-0.5 leading-snug">
+                      {t('puzzle.listSubtitle')}
+                    </p>
+                  </div>
                 </div>
-                <div>
-                  <h2 className="font-display font-bold text-lg text-white tracking-tight">
-                    {t('puzzle.listTitle')}
-                  </h2>
-                  <p className="text-xs text-slate-300/80 mt-0.5 max-w-md">
-                    {t('puzzle.listSubtitle')}
-                  </p>
-                </div>
+
+                <button
+                  type="button"
+                  data-testid="puzzle-continue-btn"
+                  onClick={() => onSelectPuzzle(recommendedPuzzle.id)}
+                  className="inline-flex items-center justify-center gap-2 rounded-full bg-gradient-to-b from-amber-300 to-amber-400 text-slate-950 px-5 py-2.5 text-xs sm:text-sm font-bold shadow-[0_10px_24px_-8px_rgba(251,191,36,0.6)] hover:from-amber-200 hover:to-amber-300 transition-all active:scale-[0.97] cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  <Play className="w-4 h-4 fill-slate-950" />
+                  <span>{t('puzzle.continueLevel', { num: recommendedPuzzle.order })}</span>
+                </button>
               </div>
 
-              <div className="flex items-center gap-2 shrink-0">
-                <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/16 border border-emerald-400/35 px-3 py-1 text-xs font-bold text-emerald-200 tabular-nums whitespace-nowrap">
+              <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-white/10">
+                <span
+                  data-testid="puzzle-total-progress"
+                  className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/16 border border-emerald-400/35 px-3 py-1 text-xs font-bold text-emerald-200 tabular-nums whitespace-nowrap"
+                >
                   <Trophy className="w-3.5 h-3.5" />
-                  {solvedCount}/{totalCount}
+                  {t('puzzle.progressTotal', { solved: solvedCount, total: totalCount })}
+                </span>
+                <span className="inline-flex items-center gap-1 rounded-full bg-amber-400/14 border border-amber-300/30 px-3 py-1 text-xs font-semibold text-amber-200 tabular-nums whitespace-nowrap">
+                  {t('puzzle.streakLabel', { count: progress.streak })}
                 </span>
                 <span className="inline-flex items-center gap-1 rounded-full bg-white/10 border border-white/12 px-3 py-1 text-xs font-medium text-slate-200 tabular-nums whitespace-nowrap">
                   <Flame className="w-3.5 h-3.5 text-amber-400" />
@@ -465,65 +620,84 @@ export function PuzzlePage({
               </div>
             </section>
 
-            {/* 10 Curated Puzzle Cards */}
-            <section className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              {CURATED_PUZZLES.map((p) => {
-                const isSolved = progress.solvedIds.includes(p.id);
+            {/* Difficulty Filter Tabs (Scrollable iOS Segmented Bar) */}
+            <nav
+              aria-label={t('puzzle.title')}
+              className="flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar"
+            >
+              {FILTER_TABS.map((tab) => {
+                const isActive = difficultyFilter === tab.key;
+                return (
+                  <button
+                    key={tab.key}
+                    type="button"
+                    data-testid={`puzzle-filter-${tab.key}`}
+                    aria-pressed={isActive}
+                    onClick={() => setDifficultyFilter(tab.key)}
+                    className={`rounded-full px-3.5 py-2 text-xs font-bold transition-all whitespace-nowrap shrink-0 cursor-pointer border ${
+                      isActive
+                        ? 'bg-gradient-to-b from-amber-300 to-amber-400 text-slate-950 border-amber-200 shadow-md'
+                        : 'bg-white/[0.07] hover:bg-white/[0.12] text-slate-200 border-white/12'
+                    }`}
+                  >
+                    {t(tab.labelKey)}
+                  </button>
+                );
+              })}
+            </nav>
+
+            {/* Compact 100-Level Grid (5 cols Mobile, 10 cols Desktop) */}
+            <section
+              data-testid="puzzle-level-grid"
+              className="grid grid-cols-5 sm:grid-cols-8 md:grid-cols-10 gap-2 sm:gap-2.5"
+            >
+              {filteredPuzzles.map((p) => {
+                const isSolved = solvedSet.has(p.id);
+                const isRecommended = p.id === recommendedPuzzle.id;
                 const title = lang === 'id' ? p.titleId : p.titleEn;
-                const sideColorLabel = t(p.sideToMove === 'w' ? 'common.white' : 'common.black');
+                const diffLabel = t(getDifficultyTranslationKey(p.difficulty));
+                const typeLabel =
+                  p.mateIn === 1
+                    ? t('puzzle.typeMate1')
+                    : p.mateIn === 2
+                      ? t('puzzle.typeMate2')
+                      : t('puzzle.typeMate3');
 
                 return (
                   <button
                     key={p.id}
                     type="button"
                     data-testid={`puzzle-card-${p.id}`}
+                    data-puzzle-difficulty={p.difficulty}
+                    aria-label={t('puzzle.levelCardAria', {
+                      order: p.order,
+                      title,
+                      diff: diffLabel,
+                      type: typeLabel,
+                    })}
                     onClick={() => onSelectPuzzle(p.id)}
-                    className={`group flex items-center justify-between gap-3 p-4 rounded-3xl backdrop-blur-md border text-left transition-all duration-200 active:scale-[0.98] cursor-pointer ${
+                    className={`relative flex flex-col items-center justify-center aspect-square rounded-2xl backdrop-blur-md border transition-all duration-150 active:scale-[0.94] cursor-pointer select-none ${
                       isSolved
-                        ? 'bg-emerald-500/10 hover:bg-emerald-500/15 border-emerald-400/35'
-                        : 'bg-white/[0.06] hover:bg-white/[0.11] border-white/12 hover:border-amber-300/45'
+                        ? 'bg-emerald-500/18 hover:bg-emerald-500/26 border-emerald-400/50 text-emerald-100'
+                        : isRecommended
+                          ? 'bg-amber-400/20 hover:bg-amber-400/28 border-amber-300/85 ring-2 ring-amber-300/35 text-amber-100 shadow-[0_0_20px_-4px_rgba(251,191,36,0.55)]'
+                          : 'bg-white/[0.06] hover:bg-white/[0.12] border-white/12 hover:border-amber-300/45 text-slate-100'
                     }`}
                   >
-                    <div className="flex items-center gap-3 min-w-0">
+                    <span className="font-mono font-bold text-sm sm:text-base tabular-nums leading-none">
+                      {p.order}
+                    </span>
+                    <span className="mt-1 text-[9px] font-semibold tracking-tight opacity-75 leading-none">
+                      M{p.mateIn}
+                    </span>
+
+                    {isSolved && (
                       <span
-                        className={`flex items-center justify-center w-10 h-10 rounded-2xl border font-mono text-sm font-bold tabular-nums shrink-0 ${
-                          isSolved
-                            ? 'bg-emerald-500/22 border-emerald-400/45 text-emerald-200'
-                            : 'bg-white/[0.08] border-white/12 text-amber-300'
-                        }`}
+                        aria-hidden="true"
+                        className="absolute top-1 right-1 flex items-center justify-center w-3.5 h-3.5 rounded-full bg-emerald-400 text-slate-950"
                       >
-                        {isSolved ? <CheckCircle2 className="w-5 h-5" /> : `#${p.order}`}
+                        <Check className="w-2.5 h-2.5 stroke-[3]" />
                       </span>
-
-                      <div className="min-w-0">
-                        <p className="font-display font-bold text-sm text-white truncate">
-                          {title}
-                        </p>
-                        <div className="flex flex-wrap items-center gap-1.5 mt-1">
-                          <span className="inline-flex items-center rounded-full bg-amber-400/15 border border-amber-300/30 px-2 py-0.5 text-[10px] font-bold text-amber-200">
-                            {p.mateIn === 1 ? t('puzzle.typeMate1') : t('puzzle.typeMate2')}
-                          </span>
-                          <span className="inline-flex items-center gap-1 rounded-full bg-white/[0.08] border border-white/10 px-2 py-0.5 text-[10px] font-medium text-slate-200">
-                            <span
-                              aria-hidden="true"
-                              className={`w-2 h-2 rounded-full border ${
-                                p.sideToMove === 'w'
-                                  ? 'bg-white border-slate-300'
-                                  : 'bg-slate-900 border-slate-400'
-                              }`}
-                            />
-                            {t('puzzle.playSideLabel', { color: sideColorLabel })}
-                          </span>
-                        </div>
-                      </div>
-                    </div>
-
-                    {isSolved ? (
-                      <span className="rounded-full bg-emerald-500/20 border border-emerald-400/35 px-2.5 py-0.5 text-[10px] font-bold text-emerald-200 shrink-0">
-                        {t('puzzle.solvedBadge')}
-                      </span>
-                    ) : (
-                      <ArrowRight className="w-4 h-4 text-slate-400 group-hover:text-amber-300 group-hover:translate-x-0.5 transition-all shrink-0" />
                     )}
                   </button>
                 );
@@ -543,7 +717,12 @@ export function PuzzlePage({
   const nextPuzzle = getNextPuzzle(activePuzzle.id);
   const puzzleTitle = lang === 'id' ? activePuzzle.titleId : activePuzzle.titleEn;
   const sideLabel = t(activePuzzle.sideToMove === 'w' ? 'common.white' : 'common.black');
-  const currentPlayerStep = Math.floor(stepIndex / 2) + 1;
+  const diffLabel = t(getDifficultyTranslationKey(activePuzzle.difficulty));
+  const diffClasses = getDifficultyBadgeClasses(activePuzzle.difficulty);
+  const currentPlayerStep = Math.min(
+    activePuzzle.mateIn,
+    Math.floor(stepIndex / 2) + 1
+  );
 
   const promptText =
     status === 'waiting_reply'
@@ -552,7 +731,16 @@ export function PuzzlePage({
         ? t('puzzle.promptFollowUp')
         : activePuzzle.mateIn === 1
           ? t('puzzle.promptMate1', { color: sideLabel })
-          : t('puzzle.promptMate2', { color: sideLabel });
+          : activePuzzle.mateIn === 2
+            ? t('puzzle.promptMate2', { color: sideLabel })
+            : t('puzzle.promptMate3', { color: sideLabel });
+
+  const hintPromoLabel =
+    hintLevel >= 2 && currentHintParsed?.promotion
+      ? t('puzzle.hintPromoPiece', {
+          piece: t(`piece.${currentHintParsed.promotion}` as TranslationKey),
+        })
+      : null;
 
   return (
     <div
@@ -580,8 +768,11 @@ export function PuzzlePage({
           </div>
 
           <div className="text-center min-w-0">
-            <p className="font-display font-bold text-xs sm:text-sm text-white truncate max-w-[180px] sm:max-w-[260px]">
-              #{activePuzzle.order} • {puzzleTitle}
+            <p
+              data-testid="puzzle-level-header"
+              className="font-display font-bold text-xs sm:text-sm text-white truncate max-w-[180px] sm:max-w-[300px]"
+            >
+              {t('puzzle.levelOfTotal', { current: activePuzzle.order, total: totalCount })}
             </p>
           </div>
 
@@ -604,8 +795,32 @@ export function PuzzlePage({
         </div>
       </header>
 
-      <main className="relative z-10 flex-1 flex flex-col items-center justify-center px-3 sm:px-6 py-4 sm:py-5 safe-area-bottom">
-        <div className="w-full max-w-[min(95vw,calc(100dvh-250px),560px)] flex flex-col gap-3">
+      <main className="relative z-10 flex-1 flex flex-col items-center justify-center px-3 sm:px-6 py-3 sm:py-5 safe-area-bottom">
+        <div className="w-full max-w-[min(95vw,calc(100dvh-265px),560px)] flex flex-col gap-2.5">
+          {/* Level Title & Difficulty Badge Strip */}
+          <div className="flex items-center justify-between gap-2 px-1">
+            <div className="flex items-center gap-2 min-w-0">
+              <span
+                data-testid="puzzle-difficulty-badge"
+                className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-[10px] sm:text-[11px] font-bold shrink-0 ${diffClasses}`}
+              >
+                {diffLabel}
+              </span>
+              <p
+                data-testid="puzzle-motif-title"
+                className="font-display font-bold text-xs sm:text-sm text-white truncate"
+              >
+                {puzzleTitle}
+              </p>
+            </div>
+            <span className="rounded-full bg-white/[0.08] border border-white/12 px-2 py-0.5 text-[10px] font-mono font-bold text-amber-200 whitespace-nowrap shrink-0 tabular-nums">
+              {t('puzzle.stepLabel', {
+                current: currentPlayerStep,
+                total: activePuzzle.mateIn,
+              })}
+            </span>
+          </div>
+
           {/* Instruction / Feedback Status Banner */}
           {status === 'solved' ? (
             <div
@@ -626,26 +841,37 @@ export function PuzzlePage({
                   </p>
                 </div>
               </div>
-              {nextPuzzle ? (
+              <div className="flex items-center gap-2 shrink-0">
                 <button
                   type="button"
-                  data-testid="puzzle-next-btn"
-                  onClick={() => onSelectPuzzle(nextPuzzle.id)}
-                  className="inline-flex items-center justify-center gap-1.5 rounded-full bg-gradient-to-b from-amber-300 to-amber-400 text-slate-950 px-4 py-2 text-xs font-bold shadow-md hover:from-amber-200 hover:to-amber-300 transition-all active:scale-[0.97] cursor-pointer whitespace-nowrap shrink-0"
+                  data-testid="puzzle-solved-reset-btn"
+                  onClick={() => resetToPuzzle(activePuzzle)}
+                  className="inline-flex items-center justify-center gap-1 rounded-full bg-white/15 hover:bg-white/22 border border-white/20 text-white px-3.5 py-2 text-xs font-semibold transition-all active:scale-[0.97] cursor-pointer whitespace-nowrap"
                 >
-                  <span>{t('puzzle.nextBtn')}</span>
-                  <ArrowRight className="w-3.5 h-3.5" />
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  <span>{t('puzzle.resetBtn')}</span>
                 </button>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => onSelectPuzzle(null)}
-                  className="inline-flex items-center justify-center gap-1.5 rounded-full bg-white/15 hover:bg-white/22 border border-white/20 text-white px-4 py-2 text-xs font-bold transition-all active:scale-[0.97] cursor-pointer whitespace-nowrap shrink-0"
-                >
-                  <List className="w-3.5 h-3.5" />
-                  <span>{t('puzzle.listBtn')}</span>
-                </button>
-              )}
+                {nextPuzzle ? (
+                  <button
+                    type="button"
+                    data-testid="puzzle-next-btn"
+                    onClick={() => onSelectPuzzle(nextPuzzle.id)}
+                    className="inline-flex items-center justify-center gap-1.5 rounded-full bg-gradient-to-b from-amber-300 to-amber-400 text-slate-950 px-4 py-2 text-xs font-bold shadow-md hover:from-amber-200 hover:to-amber-300 transition-all active:scale-[0.97] cursor-pointer whitespace-nowrap"
+                  >
+                    <span>{t('puzzle.nextBtn')}</span>
+                    <ArrowRight className="w-3.5 h-3.5" />
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => onSelectPuzzle(null)}
+                    className="inline-flex items-center justify-center gap-1.5 rounded-full bg-gradient-to-b from-amber-300 to-amber-400 text-slate-950 px-4 py-2 text-xs font-bold shadow-md transition-all active:scale-[0.97] cursor-pointer whitespace-nowrap"
+                  >
+                    <List className="w-3.5 h-3.5" />
+                    <span>{t('puzzle.listBtn')}</span>
+                  </button>
+                )}
+              </div>
             </div>
           ) : status === 'wrong' ? (
             <div
@@ -673,12 +899,14 @@ export function PuzzlePage({
                   {promptText}
                 </p>
               </div>
-              <span className="rounded-full bg-amber-400/16 border border-amber-300/30 px-2 py-0.5 text-[10px] font-mono font-bold text-amber-200 whitespace-nowrap shrink-0 tabular-nums">
-                {t('puzzle.stepLabel', {
-                  current: currentPlayerStep,
-                  total: activePuzzle.mateIn,
-                })}
-              </span>
+              {hintPromoLabel && (
+                <span
+                  data-testid="puzzle-hint-promo-badge"
+                  className="rounded-full bg-amber-400/22 border border-amber-300/50 px-2.5 py-0.5 text-[10px] font-bold text-amber-200 whitespace-nowrap shrink-0"
+                >
+                  {hintPromoLabel}
+                </span>
+              )}
             </div>
           )}
 
@@ -695,7 +923,7 @@ export function PuzzlePage({
               impactFlashSquare={impactFlashSquare}
               impactEvent={impactEvent}
               hintSquares={hintSquares}
-              interactive={status === 'playing'}
+              interactive={status === 'playing' && !pendingPromotion}
               onSquareClick={handleSquareClick}
             />
           </div>
@@ -745,6 +973,18 @@ export function PuzzlePage({
           </div>
         </div>
       </main>
+
+      {/* Pawn Promotion Picker Modal */}
+      {pendingPromotion && (
+        <PromotionModal
+          color={pendingPromotion.color}
+          onSelect={handleConfirmPromotion}
+          onCancel={() => {
+            setPendingPromotion(null);
+            setSelectedSquare(null);
+          }}
+        />
+      )}
     </div>
   );
 }
