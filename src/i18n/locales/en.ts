@@ -385,4 +385,14 @@ export const enMessages: Record<TranslationKey, string> = {
   'custom.previewStageLabel': 'Live Preview',
   'custom.previewStageHint': 'Shows your selected theme & capture FX live',
   'custom.previewFxBtn': 'Preview FX',
+
+  // System Back Confirmation Modals
+  'back.leaveMatchTitle': 'Leave Match?',
+  'back.leaveMatchSubtitle': 'Your current match progress will end.',
+  'back.leaveMatchCancel': 'Cancel',
+  'back.leaveMatchConfirm': 'Leave',
+  'back.exitAppTitle': 'Exit Kastil Chess?',
+  'back.exitAppSubtitle': 'Are you sure you want to close the app?',
+  'back.exitAppCancel': 'Cancel',
+  'back.exitAppConfirm': 'Exit',
 };

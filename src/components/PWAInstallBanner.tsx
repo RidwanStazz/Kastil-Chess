@@ -3,10 +3,26 @@ import { Download, PlusSquare, Share, Smartphone, X } from 'lucide-react';
 import { usePWAInstall } from '../hooks/usePWAInstall';
 import { useLanguage } from '../i18n/LanguageContext';
 
-export function PWAInstallBanner() {
+interface PWAInstallBannerProps {
+  iosGuideOpen?: boolean;
+  onIosGuideOpenChange?: (open: boolean) => void;
+}
+
+export function PWAInstallBanner({
+  iosGuideOpen,
+  onIosGuideOpenChange,
+}: PWAInstallBannerProps = {}) {
   const { installMode, promptNativeInstall } = usePWAInstall();
-  const [showIOSGuide, setShowIOSGuide] = useState(false);
+  const [internalShowIOSGuide, setInternalShowIOSGuide] = useState(false);
   const { t } = useLanguage();
+
+  const showIOSGuide = iosGuideOpen !== undefined ? iosGuideOpen : internalShowIOSGuide;
+  const setShowIOSGuide = (next: boolean) => {
+    if (onIosGuideOpenChange) {
+      onIosGuideOpenChange(next);
+    }
+    setInternalShowIOSGuide(next);
+  };
 
   if (installMode === 'hidden') {
     return null;

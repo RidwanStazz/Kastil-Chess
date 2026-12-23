@@ -21,6 +21,8 @@ interface MainMenuProps {
   onOpenMultiplayer: () => void;
   onOpenAuth: () => void;
   onOpenAboutMarkOne?: () => void;
+  iosGuideOpen?: boolean;
+  onIosGuideOpenChange?: (open: boolean) => void;
 }
 
 export function MainMenu({
@@ -36,6 +38,8 @@ export function MainMenu({
   onOpenMultiplayer,
   onOpenAuth,
   onOpenAboutMarkOne,
+  iosGuideOpen,
+  onIosGuideOpenChange,
 }: MainMenuProps) {
   const { t } = useLanguage();
   const { openSheet: openCustomization } = useCustomization();
@@ -302,7 +306,10 @@ export function MainMenu({
             </button>
           </div>
 
-          <PWAInstallBanner />
+          <PWAInstallBanner
+            iosGuideOpen={iosGuideOpen}
+            onIosGuideOpenChange={onIosGuideOpenChange}
+          />
 
           <div className="mt-6 flex justify-center">
             <MarkOneSignatureBadge onClick={onOpenAboutMarkOne} />

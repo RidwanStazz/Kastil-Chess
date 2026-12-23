@@ -383,4 +383,14 @@ export const idMessages = {
   'custom.previewStageLabel': 'Pratinjau Langsung',
   'custom.previewStageHint': 'Menampilkan kombinasi tema & efek pilihanmu',
   'custom.previewFxBtn': 'Tes Efek',
+
+  // System Back Confirmation Modals
+  'back.leaveMatchTitle': 'Keluar dari Pertandingan?',
+  'back.leaveMatchSubtitle': 'Progres pertandingan saat ini akan dihentikan.',
+  'back.leaveMatchCancel': 'Batal',
+  'back.leaveMatchConfirm': 'Keluar',
+  'back.exitAppTitle': 'Keluar dari Kastil Chess?',
+  'back.exitAppSubtitle': 'Apakah kamu yakin ingin menutup aplikasi?',
+  'back.exitAppCancel': 'Batal',
+  'back.exitAppConfirm': 'Keluar',
 } as const;

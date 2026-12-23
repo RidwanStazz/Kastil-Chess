@@ -16,6 +16,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { AuthModal } from './components/AuthModal';
 import { CampaignSelect } from './components/CampaignSelect';
 import { ChessBoard } from './components/ChessBoard';
+import { ConfirmGlassModal } from './components/ConfirmGlassModal';
 import { GameOverModal } from './components/GameOverModal';
 import { MainMenu } from './components/MainMenu';
 import { AboutMarkOneModal, StudioSplash } from './components/MarkOneBrand';
@@ -26,6 +27,13 @@ import { ProfilePage } from './components/ProfilePage';
 import { PromotionModal } from './components/PromotionModal';
 import { ServerUrlModal } from './components/ServerUrlModal';
 import { applyEloUpdate } from './game/accountLogic';
+import {
+  buildCurrentHistoryUrl,
+  getCapacitorAppPlugin,
+  hasNativeCapacitorBackListener,
+  resolveSystemBackAction,
+  type BackNavigationSnapshot,
+} from './game/backNavigationLogic';
 import { getStageById } from './game/campaignConfig';
 import { useCustomization } from './game/CustomizationContext';
 import {
@@ -95,7 +103,11 @@ import type { MultiplayerRoom } from './types/multiplayer';
 
 export default function App() {
   const { lang, t } = useLanguage();
-  const { openSheet: openCustomization } = useCustomization();
+  const {
+    openSheet: openCustomization,
+    closeSheet: closeCustomization,
+    isSheetOpen: isCustomizationSheetOpen,
+  } = useCustomization();
   const [screen, setScreen] = useState<AppScreen>(() => {
     if (typeof window !== 'undefined') {
       if (extractInviteRoomCodeFromSearch(window.location.search)) {
@@ -136,6 +148,10 @@ export default function App() {
   const [authModalMode, setAuthModalMode] = useState<AuthModalMode | null>(null);
   const [serverUrlModalOpen, setServerUrlModalOpen] = useState(false);
   const [aboutMarkOneOpen, setAboutMarkOneOpen] = useState(false);
+  const [iosGuideOpen, setIosGuideOpen] = useState(false);
+  const [leaveMatchModalOpen, setLeaveMatchModalOpen] = useState(false);
+  const [exitAppModalOpen, setExitAppModalOpen] = useState(false);
+  const [gameOverDismissed, setGameOverDismissed] = useState(false);
   const [showSplash, setShowSplash] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
     if (extractInviteRoomCodeFromSearch(window.location.search)) return false;
@@ -926,6 +942,8 @@ export default function App() {
     waitingRoomRef.current = null;
     setWaitingRoom(null);
     setMobileHistoryOpen(false);
+    setLeaveMatchModalOpen(false);
+    setGameOverDismissed(false);
     setMpError(null);
     setScreen('multiplayer');
     void refreshOpenRooms();
@@ -937,8 +955,240 @@ export default function App() {
     activeRoomRef.current = null;
     setActiveRoom(null);
     setMobileHistoryOpen(false);
+    setLeaveMatchModalOpen(false);
+    setGameOverDismissed(false);
     setScreen('menu');
   }, [clearSimReplyTimer, game]);
+
+  // Reset Game Over dismiss flag whenever a fresh match begins
+  useEffect(() => {
+    if (game.phase === 'playing') {
+      setGameOverDismissed(false);
+    }
+  }, [game.phase]);
+
+  // Keep fresh refs for handleSystemBack so hardware back & popstate never hit stale closures
+  const screenRef = useRef<AppScreen>(screen);
+  screenRef.current = screen;
+
+  const backStateRef = useRef<BackNavigationSnapshot>({
+    screen,
+    gamePhase: game.phase,
+    gameMode: game.mode,
+    hasWaitingRoom: Boolean(waitingRoom),
+    hasAuthModal: Boolean(authModalMode),
+    hasCustomizationSheet: isCustomizationSheetOpen,
+    hasAboutModal: aboutMarkOneOpen,
+    hasIosGuideModal: iosGuideOpen,
+    hasServerUrlModal: serverUrlModalOpen,
+    hasLeaveMatchModal: leaveMatchModalOpen,
+    hasExitAppModal: exitAppModalOpen,
+    hasMobileHistory: mobileHistoryOpen,
+    hasPromotionModal: Boolean(game.pendingPromotion),
+    hasGameOverModal:
+      game.phase === 'gameover' && Boolean(game.gameEndSnapshot) && !gameOverDismissed,
+  });
+  backStateRef.current = {
+    screen,
+    gamePhase: game.phase,
+    gameMode: game.mode,
+    hasWaitingRoom: Boolean(waitingRoom),
+    hasAuthModal: Boolean(authModalMode),
+    hasCustomizationSheet: isCustomizationSheetOpen,
+    hasAboutModal: aboutMarkOneOpen,
+    hasIosGuideModal: iosGuideOpen,
+    hasServerUrlModal: serverUrlModalOpen,
+    hasLeaveMatchModal: leaveMatchModalOpen,
+    hasExitAppModal: exitAppModalOpen,
+    hasMobileHistory: mobileHistoryOpen,
+    hasPromotionModal: Boolean(game.pendingPromotion),
+    hasGameOverModal:
+      game.phase === 'gameover' && Boolean(game.gameEndSnapshot) && !gameOverDismissed,
+  };
+
+  const backActionsRef = useRef({
+    closeCustomization,
+    cancelPromotion: game.cancelPromotion,
+    cancelWaitingRoom: handleCancelRoom,
+    backToLobby: handleBackToLobby,
+    backToMenu: handleBackToMenu,
+  });
+  backActionsRef.current = {
+    closeCustomization,
+    cancelPromotion: game.cancelPromotion,
+    cancelWaitingRoom: handleCancelRoom,
+    backToLobby: handleBackToLobby,
+    backToMenu: handleBackToMenu,
+  };
+
+  const handleSystemBack = useCallback(() => {
+    const action = resolveSystemBackAction(backStateRef.current);
+    switch (action) {
+      case 'close_exit_app_modal':
+        setExitAppModalOpen(false);
+        return;
+      case 'close_leave_match_modal':
+        setLeaveMatchModalOpen(false);
+        return;
+      case 'close_server_url_modal':
+        setServerUrlModalOpen(false);
+        return;
+      case 'close_auth_modal':
+        setAuthModalMode(null);
+        return;
+      case 'close_customization_sheet':
+        backActionsRef.current.closeCustomization();
+        return;
+      case 'close_about_modal':
+        setAboutMarkOneOpen(false);
+        return;
+      case 'close_ios_guide_modal':
+        setIosGuideOpen(false);
+        return;
+      case 'close_promotion_modal':
+        backActionsRef.current.cancelPromotion();
+        return;
+      case 'close_mobile_history':
+        setMobileHistoryOpen(false);
+        return;
+      case 'close_game_over_modal':
+        setGameOverDismissed(true);
+        return;
+      case 'prompt_leave_match':
+        setLeaveMatchModalOpen(true);
+        return;
+      case 'cancel_waiting_room':
+        void backActionsRef.current.cancelWaitingRoom();
+        return;
+      case 'go_to_lobby_after_game':
+        suppressNextPushRef.current = true;
+        backActionsRef.current.backToLobby();
+        return;
+      case 'go_to_menu':
+        suppressNextPushRef.current = true;
+        backActionsRef.current.backToMenu();
+        return;
+      case 'prompt_exit_app':
+        setExitAppModalOpen(true);
+        return;
+    }
+  }, []);
+
+  const handleConfirmLeaveMatch = useCallback(() => {
+    const isOnline = backStateRef.current.gameMode === 'online';
+    setLeaveMatchModalOpen(false);
+    if (isOnline) {
+      backActionsRef.current.backToLobby();
+    } else {
+      backActionsRef.current.backToMenu();
+    }
+  }, []);
+
+  const handleConfirmExitApp = useCallback(() => {
+    setExitAppModalOpen(false);
+    getCapacitorAppPlugin()?.exitApp?.();
+  }, []);
+
+  // Native Capacitor Android hardware Back listener (NO window.history.back() inside)
+  useEffect(() => {
+    if (typeof window === 'undefined' || !hasNativeCapacitorBackListener()) return;
+    const capApp = getCapacitorAppPlugin();
+    if (!capApp?.addListener) return;
+
+    let disposed = false;
+    let removeHandle: (() => void) | null = null;
+
+    const result = capApp.addListener('backButton', () => {
+      handleSystemBack();
+    });
+
+    if (result && typeof (result as Promise<{ remove: () => void }>).then === 'function') {
+      void (result as Promise<{ remove: () => void }>).then((handle) => {
+        if (disposed) {
+          handle?.remove?.();
+        } else {
+          removeHandle = () => handle?.remove?.();
+        }
+      });
+    } else if (result && typeof (result as { remove: () => void }).remove === 'function') {
+      removeHandle = () => (result as { remove: () => void }).remove();
+    }
+
+    return () => {
+      disposed = true;
+      removeHandle?.();
+    };
+  }, [handleSystemBack]);
+
+  // Web / WebAPK Browser History & swipe-back integration
+  const historyInitializedRef = useRef(false);
+  const lastHistoryScreenRef = useRef<AppScreen>(screen);
+  const suppressNextPushRef = useRef(false);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || hasNativeCapacitorBackListener()) return;
+
+    if (!historyInitializedRef.current) {
+      historyInitializedRef.current = true;
+      try {
+        const currentUrl = buildCurrentHistoryUrl();
+        window.history.replaceState(
+          { kastilBase: true, kastilScreen: screenRef.current },
+          '',
+          currentUrl
+        );
+        window.history.pushState(
+          { kastilGuard: true, kastilScreen: screenRef.current },
+          '',
+          currentUrl
+        );
+      } catch {
+        // Ignore restricted history API in sandboxed frames
+      }
+    }
+
+    const onPopState = () => {
+      try {
+        window.history.pushState(
+          { kastilGuard: true, kastilScreen: screenRef.current },
+          '',
+          buildCurrentHistoryUrl()
+        );
+      } catch {
+        // Ignore restricted history API
+      }
+      handleSystemBack();
+    };
+
+    window.addEventListener('popstate', onPopState);
+    return () => {
+      window.removeEventListener('popstate', onPopState);
+    };
+  }, [handleSystemBack]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || hasNativeCapacitorBackListener()) return;
+    if (!historyInitializedRef.current) return;
+
+    if (suppressNextPushRef.current) {
+      suppressNextPushRef.current = false;
+      lastHistoryScreenRef.current = screen;
+      return;
+    }
+
+    if (screen !== lastHistoryScreenRef.current) {
+      lastHistoryScreenRef.current = screen;
+      try {
+        window.history.pushState(
+          { kastilScreen: screen },
+          '',
+          buildCurrentHistoryUrl()
+        );
+      } catch {
+        // Ignore restricted history API
+      }
+    }
+  }, [screen]);
 
   const handleNextStage = useCallback(
     (nextStageId: number) => {
@@ -1098,6 +1348,32 @@ export default function App() {
     </div>
   ) : null;
 
+  const leaveMatchModalNode = leaveMatchModalOpen ? (
+    <ConfirmGlassModal
+      variant="leave-match"
+      title={t('back.leaveMatchTitle')}
+      subtitle={t('back.leaveMatchSubtitle')}
+      cancelLabel={t('back.leaveMatchCancel')}
+      confirmLabel={t('back.leaveMatchConfirm')}
+      testIdPrefix="leave-match"
+      onCancel={() => setLeaveMatchModalOpen(false)}
+      onConfirm={handleConfirmLeaveMatch}
+    />
+  ) : null;
+
+  const exitAppModalNode = exitAppModalOpen ? (
+    <ConfirmGlassModal
+      variant="exit-app"
+      title={t('back.exitAppTitle')}
+      subtitle={t('back.exitAppSubtitle')}
+      cancelLabel={t('back.exitAppCancel')}
+      confirmLabel={t('back.exitAppConfirm')}
+      testIdPrefix="exit-app"
+      onCancel={() => setExitAppModalOpen(false)}
+      onConfirm={handleConfirmExitApp}
+    />
+  ) : null;
+
   if (screen === 'menu') {
     return (
       <>
@@ -1114,10 +1390,13 @@ export default function App() {
           onOpenMultiplayer={handleOpenMultiplayer}
           onOpenAuth={() => setAuthModalMode('login')}
           onOpenAboutMarkOne={() => setAboutMarkOneOpen(true)}
+          iosGuideOpen={iosGuideOpen}
+          onIosGuideOpenChange={setIosGuideOpen}
         />
         {authModalNode}
         {serverUrlModalNode}
         {aboutMarkOneNode}
+        {exitAppModalNode}
         {sessionToastNode}
         {splashNode}
       </>
@@ -1573,7 +1852,7 @@ export default function App() {
       )}
 
       {/* Match Result / Stage Cleared Modal */}
-      {game.phase === 'gameover' && game.gameEndSnapshot && (
+      {game.phase === 'gameover' && game.gameEndSnapshot && !gameOverDismissed && (
         <GameOverModal
           snapshot={game.gameEndSnapshot}
           onPlayAgain={isOnlineMode ? handleBackToLobby : game.resetGame}
@@ -1586,6 +1865,7 @@ export default function App() {
 
       {authModalNode}
       {serverUrlModalNode}
+      {leaveMatchModalNode}
       {sessionToastNode}
     </div>
   );
