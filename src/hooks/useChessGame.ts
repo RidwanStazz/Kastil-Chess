@@ -53,10 +53,26 @@ export interface CampaignMatchOutcomeMeta {
   newElo?: number;
 }
 
+export interface OnlineMoveEmitPayload {
+  from: string;
+  to: string;
+  promotion?: PromotionPiece;
+  captured?: string;
+  san: string;
+  fen: string;
+  pgn: string;
+  turn: PieceColor;
+  outcome: MatchOutcome;
+  winner: PieceColor | null;
+}
+
 export interface StartMatchOptions {
   mode: GameMode;
   stage?: CampaignStageConfig | null;
   colorPreference?: ColorPreference;
+  onlineColor?: PieceColor;
+  initialFen?: string;
+  initialPgn?: string;
 }
 
 interface UseChessGameOptions {
@@ -66,6 +82,12 @@ interface UseChessGameOptions {
     totalPlies: number;
     materialDiffForPlayer: number;
   }) => CampaignMatchOutcomeMeta;
+  onOnlineMove?: (payload: OnlineMoveEmitPayload) => void;
+  onOnlineMatchEnd?: (params: {
+    result: 'win' | 'draw' | 'loss';
+    outcome: MatchOutcome;
+    winner: PieceColor | null;
+  }) => { eloDelta?: number; newElo?: number; roomCode?: string };
 }
 
 function resolveColorPreference(pref: ColorPreference = 'w'): PieceColor {
@@ -83,6 +105,10 @@ export function useChessGame(options: UseChessGameOptions = {}) {
   const aiTurnTokenRef = useRef(0);
   const onCampaignEndRef = useRef(options.onCampaignMatchEnd);
   onCampaignEndRef.current = options.onCampaignMatchEnd;
+  const onOnlineMoveRef = useRef(options.onOnlineMove);
+  onOnlineMoveRef.current = options.onOnlineMove;
+  const onOnlineEndRef = useRef(options.onOnlineMatchEnd);
+  onOnlineEndRef.current = options.onOnlineMatchEnd;
 
   const [fen, setFen] = useState(() => chessRef.current.fen());
   const [mode, setMode] = useState<GameMode>('pass-and-play');
@@ -237,6 +263,8 @@ export function useChessGame(options: UseChessGameOptions = {}) {
       const curPlayerColor = playerColorRef.current;
 
       let campaignMeta: CampaignMatchOutcomeMeta | undefined;
+      let onlineMeta: { eloDelta?: number; newElo?: number; roomCode?: string } | undefined;
+
       if (curMode === 'ai' && curStage && onCampaignEndRef.current) {
         const result: 'win' | 'draw' | 'loss' =
           endWinner === null
@@ -253,6 +281,18 @@ export function useChessGame(options: UseChessGameOptions = {}) {
           totalPlies: c.history().length,
           materialDiffForPlayer: materialForPlayer,
         });
+      } else if (curMode === 'online' && onOnlineEndRef.current) {
+        const result: 'win' | 'draw' | 'loss' =
+          endWinner === null
+            ? 'draw'
+            : endWinner === curPlayerColor
+              ? 'win'
+              : 'loss';
+        onlineMeta = onOnlineEndRef.current({
+          result,
+          outcome: endOutcome,
+          winner: endWinner,
+        });
       }
 
       setGameEndSnapshot({
@@ -262,14 +302,15 @@ export function useChessGame(options: UseChessGameOptions = {}) {
         totalCaptures: summary.byWhite.length + summary.byBlack.length,
         materialDiff: summary.materialDiff,
         mode: curMode,
-        playerColor: curMode === 'ai' ? curPlayerColor : undefined,
+        playerColor: curMode === 'ai' || curMode === 'online' ? curPlayerColor : undefined,
         stageId: curStage?.id,
         stageName: curStage?.name,
         stageCleared: campaignMeta?.stageCleared,
         newlyUnlockedStageId: campaignMeta?.newlyUnlockedStageId,
         starsEarned: campaignMeta?.starsEarned,
-        eloDelta: campaignMeta?.eloDelta,
-        newElo: campaignMeta?.newElo,
+        eloDelta: campaignMeta?.eloDelta ?? onlineMeta?.eloDelta,
+        newElo: campaignMeta?.newElo ?? onlineMeta?.newElo,
+        roomCode: onlineMeta?.roomCode,
       });
       setPhase('gameover');
     },
@@ -277,7 +318,7 @@ export function useChessGame(options: UseChessGameOptions = {}) {
   );
 
   const executeMove = useCallback(
-    (from: string, to: string, promotion?: PromotionPiece) => {
+    (from: string, to: string, promotion?: PromotionPiece, isRemote = false) => {
       const c = chessRef.current;
       let move: Move | null = null;
       try {
@@ -345,6 +386,21 @@ export function useChessGame(options: UseChessGameOptions = {}) {
 
       const nextOutcome = evaluateMatchOutcome(c);
       const nextInCheck = c.inCheck();
+
+      if (modeRef.current === 'online' && !isRemote && onOnlineMoveRef.current) {
+        onOnlineMoveRef.current({
+          from: move.from,
+          to: move.to,
+          promotion: move.promotion as PromotionPiece | undefined,
+          captured: move.captured,
+          san: move.san,
+          fen: c.fen(),
+          pgn: c.pgn(),
+          turn: c.turn(),
+          outcome: nextOutcome.outcome,
+          winner: nextOutcome.winner,
+        });
+      }
 
       if (isCapture && tier) {
         const srcGrid = squareToGrid(move.from, flippedRef.current);
@@ -543,6 +599,7 @@ export function useChessGame(options: UseChessGameOptions = {}) {
   }, []);
 
   const undoMove = useCallback(() => {
+    if (modeRef.current === 'online') return;
     const c = chessRef.current;
     if (c.history().length === 0) return;
 
@@ -587,28 +644,76 @@ export function useChessGame(options: UseChessGameOptions = {}) {
 
       const nextMode = opts.mode;
       const nextStage = nextMode === 'ai' ? opts.stage ?? null : null;
-      const nextPlayerColor =
-        nextMode === 'ai' ? resolveColorPreference(opts.colorPreference ?? 'w') : 'w';
+      const nextPlayerColor: PieceColor =
+        nextMode === 'online'
+          ? opts.onlineColor ?? 'w'
+          : nextMode === 'ai'
+            ? resolveColorPreference(opts.colorPreference ?? 'w')
+            : 'w';
 
-      chessRef.current.reset();
+      let loadedHistory = false;
+      if (opts.initialPgn && opts.initialPgn.trim().length > 0) {
+        try {
+          chessRef.current.loadPgn(opts.initialPgn);
+          loadedHistory = true;
+        } catch {
+          loadedHistory = false;
+        }
+      }
+      if (!loadedHistory) {
+        if (opts.initialFen) {
+          try {
+            chessRef.current.load(opts.initialFen);
+          } catch {
+            chessRef.current.reset();
+          }
+        } else {
+          chessRef.current.reset();
+        }
+      }
       setMode(nextMode);
       setActiveStage(nextStage);
       setPlayerColor(nextPlayerColor);
-      setFlipped(nextMode === 'ai' && nextPlayerColor === 'b');
+      setFlipped((nextMode === 'ai' || nextMode === 'online') && nextPlayerColor === 'b');
       setActiveSlide(null);
       setImpactFlashSquare(null);
       setPendingPromotion(null);
       setSelectedSquare(null);
       setLegalTargets([]);
-      setLastMove(null);
-      setHistorySan([]);
       setResignedOutcome(null);
       setGameEndSnapshot(null);
       setImpactEvent(null);
-      setFen(chessRef.current.fen());
+      if (loadedHistory) {
+        syncFromHistory();
+      } else {
+        setLastMove(null);
+        setHistorySan([]);
+        setFen(chessRef.current.fen());
+      }
       setPhase('playing');
     },
     [cancelAi, clearTimers]
+  );
+
+  const applyRemoteMove = useCallback(
+    (move: { from: string; to: string; promotion?: PromotionPiece }) => {
+      return executeMove(move.from, move.to, move.promotion, true);
+    },
+    [executeMove]
+  );
+
+  const applyRemoteGameEnd = useCallback(
+    (endOutcome: MatchOutcome, endWinner: PieceColor | null) => {
+      if (phaseRef.current === 'gameover') return;
+      clearTimers();
+      cancelAi();
+      if (endOutcome === 'resign' && endWinner) {
+        setResignedOutcome({ outcome: 'resign', winner: endWinner });
+      }
+      audioEngine.playStalemate();
+      finalizeMatchSnapshot(endOutcome, endWinner);
+    },
+    [cancelAi, clearTimers, finalizeMatchSnapshot]
   );
 
   const resetGame = useCallback(() => {
@@ -624,7 +729,10 @@ export function useChessGame(options: UseChessGameOptions = {}) {
     audioEngine.unlock();
     clearTimers();
     cancelAi();
-    const loser = modeRef.current === 'ai' ? playerColorRef.current : chessRef.current.turn();
+    const loser =
+      modeRef.current === 'ai' || modeRef.current === 'online'
+        ? playerColorRef.current
+        : chessRef.current.turn();
     const winningColor: PieceColor = loser === 'w' ? 'b' : 'w';
     setResignedOutcome({ outcome: 'resign', winner: winningColor });
     audioEngine.playStalemate();
@@ -676,7 +784,10 @@ export function useChessGame(options: UseChessGameOptions = {}) {
     movePairs,
     totalPlies: historySan.length,
     totalCaptures,
-    canUndo: historySan.length > 0 && (mode !== 'ai' || !aiThinking || historySan.length >= 1),
+    canUndo:
+      mode !== 'online' &&
+      historySan.length > 0 &&
+      (mode !== 'ai' || !aiThinking || historySan.length >= 1),
     isPlayerTurnAllowed,
     pendingPromotion,
     activeSlide,
@@ -685,6 +796,8 @@ export function useChessGame(options: UseChessGameOptions = {}) {
     gameEndSnapshot,
     soundEnabled,
     startMatch,
+    applyRemoteMove,
+    applyRemoteGameEnd,
     handleSquareClick,
     confirmPromotion,
     cancelPromotion,

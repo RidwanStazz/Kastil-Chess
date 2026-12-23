@@ -17,6 +17,7 @@ interface PlayerStripProps {
   isInCheck: boolean;
   isWinner: boolean;
   isThinking?: boolean;
+  activeStatusText?: string;
 }
 
 export function PlayerStrip({
@@ -31,6 +32,7 @@ export function PlayerStrip({
   isInCheck,
   isWinner,
   isThinking = false,
+  activeStatusText,
 }: PlayerStripProps) {
   const capturedColor: PieceColor = color === 'w' ? 'b' : 'w';
   const [imgError, setImgError] = useState(false);
@@ -76,7 +78,7 @@ export function PlayerStrip({
             </span>
 
             {subtitle && (
-              <span className="hidden sm:inline-flex rounded-full bg-white/10 border border-white/10 px-2 py-0.5 text-[10px] font-medium text-slate-200 whitespace-nowrap">
+              <span className="inline-flex rounded-full bg-white/10 border border-white/10 px-2 py-0.5 text-[10px] font-medium text-slate-200 whitespace-nowrap tabular-nums">
                 {subtitle}
               </span>
             )}
@@ -107,7 +109,7 @@ export function PlayerStrip({
 
             {!isWinner && !isInCheck && !isThinking && isActive && (
               <span className="text-xs font-semibold text-amber-300 whitespace-nowrap">
-                • Giliran
+                • {activeStatusText ?? 'Giliran'}
               </span>
             )}
           </div>

@@ -13,6 +13,8 @@ import type { CampaignStageConfig, GameMode, MovePair, PieceColor } from '../typ
 interface MoveHistoryPanelProps {
   mode: GameMode;
   activeStage: CampaignStageConfig | null;
+  roomCode?: string | null;
+  isMyTurn?: boolean;
   aiThinking: boolean;
   turn: PieceColor;
   inCheck: boolean;
@@ -32,6 +34,8 @@ interface MoveHistoryPanelProps {
 export function MoveHistoryPanel({
   mode,
   activeStage,
+  roomCode,
+  isMyTurn = true,
   aiThinking,
   turn,
   inCheck,
@@ -54,9 +58,13 @@ export function MoveHistoryPanel({
   }, [movePairs.length, movePairs[movePairs.length - 1]?.black]);
 
   const modeLabel =
-    mode === 'ai' && activeStage
-      ? `Stage ${activeStage.id} • ${activeStage.difficultyLabel}`
-      : 'Pass & Play';
+    mode === 'online'
+      ? roomCode
+        ? `Room ${roomCode}`
+        : 'Online'
+      : mode === 'ai' && activeStage
+        ? `Stage ${activeStage.id} • ${activeStage.difficultyLabel}`
+        : 'Pass & Play';
 
   return (
     <aside
@@ -67,9 +75,13 @@ export function MoveHistoryPanel({
       <div className="px-5 py-4 border-b border-white/10">
         <div className="flex items-center justify-between gap-2 mb-1.5">
           <h2 className="font-display font-bold text-lg tracking-tight text-white whitespace-nowrap truncate">
-            {mode === 'ai' && activeStage ? `VS ${activeStage.name}` : 'Kastil Chess'}
+            {mode === 'online'
+              ? 'Duel Online'
+              : mode === 'ai' && activeStage
+                ? `VS ${activeStage.name}`
+                : 'Kastil Chess'}
           </h2>
-          <span className="inline-flex items-center rounded-full bg-white/[0.08] border border-white/10 px-2.5 py-0.5 text-[11px] font-medium text-slate-200 whitespace-nowrap shrink-0">
+          <span className="inline-flex items-center rounded-full bg-white/[0.08] border border-white/10 px-2.5 py-0.5 text-[11px] font-mono font-medium text-slate-200 whitespace-nowrap shrink-0">
             {modeLabel}
           </span>
         </div>
@@ -99,7 +111,13 @@ export function MoveHistoryPanel({
                     •
                   </span>
                   <span className="tabular-nums text-slate-300/80">
-                    {turn === 'w' ? 'Giliran Putih' : 'Giliran Hitam'}
+                    {mode === 'online'
+                      ? isMyTurn
+                        ? 'Giliran Kamu'
+                        : 'Menunggu Langkah Lawan...'
+                      : turn === 'w'
+                        ? 'Giliran Putih'
+                        : 'Giliran Hitam'}
                   </span>
                 </>
               )}
@@ -163,16 +181,18 @@ export function MoveHistoryPanel({
       {/* Bottom frosted glass pill controls */}
       <div className="p-4 border-t border-white/10 bg-white/[0.03]">
         <div className="grid grid-cols-2 gap-2">
-          <button
-            type="button"
-            onClick={onUndo}
-            disabled={!canUndo}
-            aria-label="Urungkan langkah terakhir"
-            className="flex items-center justify-center gap-2 py-2.5 px-3 rounded-full text-xs font-semibold bg-white/10 hover:bg-white/15 text-white border border-white/12 disabled:opacity-35 disabled:cursor-not-allowed transition-all duration-200 active:scale-[0.98] whitespace-nowrap cursor-pointer"
-          >
-            <Undo2 className="w-4 h-4 shrink-0" />
-            <span>Undo</span>
-          </button>
+          {mode !== 'online' && (
+            <button
+              type="button"
+              onClick={onUndo}
+              disabled={!canUndo}
+              aria-label="Urungkan langkah terakhir"
+              className="flex items-center justify-center gap-2 py-2.5 px-3 rounded-full text-xs font-semibold bg-white/10 hover:bg-white/15 text-white border border-white/12 disabled:opacity-35 disabled:cursor-not-allowed transition-all duration-200 active:scale-[0.98] whitespace-nowrap cursor-pointer"
+            >
+              <Undo2 className="w-4 h-4 shrink-0" />
+              <span>Undo</span>
+            </button>
+          )}
 
           <button
             type="button"
@@ -203,31 +223,35 @@ export function MoveHistoryPanel({
             <span>{soundEnabled ? 'Suara ON' : 'Suara OFF'}</span>
           </button>
 
-          <button
-            type="button"
-            onClick={onReset}
-            aria-label="Mulai ulang permainan"
-            className="flex items-center justify-center gap-2 py-2.5 px-3 rounded-full text-xs font-semibold bg-rose-500/16 text-rose-200 border border-rose-400/30 hover:bg-rose-500/24 transition-all duration-200 active:scale-[0.98] whitespace-nowrap cursor-pointer"
-          >
-            <RotateCcw className="w-4 h-4 shrink-0" />
-            <span>Reset</span>
-          </button>
+          {mode !== 'online' && (
+            <button
+              type="button"
+              onClick={onReset}
+              aria-label="Mulai ulang permainan"
+              className="flex items-center justify-center gap-2 py-2.5 px-3 rounded-full text-xs font-semibold bg-rose-500/16 text-rose-200 border border-rose-400/30 hover:bg-rose-500/24 transition-all duration-200 active:scale-[0.98] whitespace-nowrap cursor-pointer"
+            >
+              <RotateCcw className="w-4 h-4 shrink-0" />
+              <span>Reset</span>
+            </button>
+          )}
         </div>
 
-        {mode === 'ai' && !isGameOver && (
+        {(mode === 'ai' || mode === 'online') && !isGameOver && (
           <button
             type="button"
             onClick={onResign}
             aria-label="Menyerah dari pertandingan"
-            className="mt-2.5 w-full flex items-center justify-center gap-2 py-2 px-3 rounded-full text-xs font-medium text-slate-300/85 hover:text-rose-200 bg-white/[0.05] hover:bg-rose-500/15 border border-white/10 transition-all duration-200 active:scale-[0.98] cursor-pointer"
+            className="mt-2.5 w-full flex items-center justify-center gap-2 py-2.5 px-3 rounded-full text-xs font-semibold text-rose-200 bg-rose-500/16 hover:bg-rose-500/24 border border-rose-400/30 transition-all duration-200 active:scale-[0.98] cursor-pointer"
           >
             <Flag className="w-3.5 h-3.5 shrink-0" />
-            <span>Menyerah</span>
+            <span>Menyerah (Resign)</span>
           </button>
         )}
 
         <p className="mt-3 text-center text-[11px] text-slate-400">
-          Pintasan: F Putar · Ctrl+Z Undo · M Suara
+          {mode === 'online'
+            ? 'Pintasan: F Putar · M Suara'
+            : 'Pintasan: F Putar · Ctrl+Z Undo · M Suara'}
         </p>
       </div>
     </aside>

@@ -7,6 +7,7 @@ import {
   LogIn,
   LogOut,
   RefreshCw,
+  Settings,
   Shield,
   Sparkles,
   Star,
@@ -40,6 +41,7 @@ interface ProfilePageProps {
   leaderboardLoading: boolean;
   onBack: () => void;
   onOpenAuth: (mode: AuthModalMode) => void;
+  onOpenServerSettings?: () => void;
   onUpdateProfile: (patch: { displayName?: string; avatarId?: AvatarId }) => Promise<string | null>;
   onLogout: () => void;
   onRefreshLeaderboard: () => void;
@@ -56,6 +58,7 @@ export function ProfilePage({
   leaderboardLoading,
   onBack,
   onOpenAuth,
+  onOpenServerSettings,
   onUpdateProfile,
   onLogout,
   onRefreshLeaderboard,
@@ -139,7 +142,7 @@ export function ProfilePage({
             Profil &amp; Peringkat
           </h1>
 
-          <div className="flex items-center justify-end">
+          <div className="flex items-center justify-end gap-1.5">
             <span
               data-testid="connection-status-badge"
               className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 sm:px-3 py-1 text-[10px] sm:text-xs font-semibold whitespace-nowrap ${
@@ -160,6 +163,17 @@ export function ProfilePage({
                 {connectionMode === 'cloud' ? 'Cloud D1' : 'Lokal'}
               </span>
             </span>
+
+            {onOpenServerSettings && (
+              <button
+                type="button"
+                onClick={onOpenServerSettings}
+                aria-label="Pengaturan Server URL"
+                className="inline-flex items-center justify-center w-8 h-8 rounded-full bg-white/10 hover:bg-white/16 border border-white/15 text-slate-200 transition-all duration-200 active:scale-[0.98] cursor-pointer shrink-0"
+              >
+                <Settings className="w-4 h-4" />
+              </button>
+            )}
           </div>
         </div>
       </header>

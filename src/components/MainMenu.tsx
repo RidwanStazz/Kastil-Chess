@@ -1,4 +1,4 @@
-import { ChevronRight, Globe, Lock, Star, Swords, Trophy, User, Users } from 'lucide-react';
+import { ChevronRight, Globe, Star, Swords, Trophy, User, Users } from 'lucide-react';
 import { formatShortElo } from '../game/accountLogic';
 import type { ConnectionMode, PlayerProfile } from '../types/account';
 import { PlayerAvatar } from './PlayerAvatar';
@@ -13,6 +13,7 @@ interface MainMenuProps {
   onOpenCampaign: () => void;
   onStartPassAndPlay: () => void;
   onOpenProfile: () => void;
+  onOpenMultiplayer: () => void;
   onOpenAuth: () => void;
 }
 
@@ -26,6 +27,7 @@ export function MainMenu({
   onOpenCampaign,
   onStartPassAndPlay,
   onOpenProfile,
+  onOpenMultiplayer,
   onOpenAuth,
 }: MainMenuProps) {
   return (
@@ -245,27 +247,32 @@ export function MainMenu({
               </span>
             </button>
 
-            <div
-              aria-disabled="true"
-              className="flex items-center justify-between gap-3 px-4 py-3.5 rounded-3xl backdrop-blur-md bg-white/[0.04] border border-white/[0.08]"
+            <button
+              type="button"
+              onClick={onOpenMultiplayer}
+              data-testid="menu-multiplayer-card"
+              aria-label="Buka Lobby Multiplayer Online"
+              className="group flex items-center justify-between gap-3 px-4 py-3.5 rounded-3xl backdrop-blur-md bg-white/[0.07] hover:bg-white/[0.11] border border-white/14 hover:border-sky-300/50 shadow-lg ios-glass-card text-left transition-all duration-200 active:scale-[0.98] cursor-pointer"
             >
               <div className="flex items-center gap-3 min-w-0">
-                <div className="flex items-center justify-center w-10 h-10 rounded-2xl bg-white/[0.06] border border-white/10 text-slate-400 shrink-0">
+                <div className="flex items-center justify-center w-10 h-10 rounded-2xl bg-gradient-to-br from-indigo-400/28 to-sky-400/14 border border-sky-300/35 text-sky-200 shrink-0">
                   <Globe className="w-4 h-4" />
                 </div>
                 <div className="min-w-0">
-                  <p className="text-sm font-semibold text-slate-200 truncate">
+                  <p className="text-sm font-bold text-white truncate">
                     Multiplayer Online
                   </p>
-                  <p className="text-xs text-slate-400 truncate">
-                    Segera Hadir · Tahap Berikutnya
+                  <p className="text-xs text-slate-300/80 truncate">
+                    {connectionMode === 'cloud'
+                      ? 'Mabar Room Code · Cloud D1'
+                      : 'Mabar Room Code · Siap Uji'}
                   </p>
                 </div>
               </div>
-              <span className="inline-flex items-center justify-center w-8 h-8 rounded-full bg-white/[0.06] border border-white/10 text-slate-400 shrink-0">
-                <Lock className="w-3.5 h-3.5" />
+              <span className="inline-flex items-center justify-center w-8 h-8 rounded-full bg-white/10 border border-white/10 text-sky-200 group-hover:translate-x-0.5 transition-all duration-200 shrink-0">
+                <ChevronRight className="w-4 h-4" />
               </span>
-            </div>
+            </button>
           </div>
         </div>
       </main>

@@ -18,19 +18,29 @@ import { ChessBoard } from './components/ChessBoard';
 import { GameOverModal } from './components/GameOverModal';
 import { MainMenu } from './components/MainMenu';
 import { MoveHistoryPanel } from './components/MoveHistoryPanel';
+import { MultiplayerLobby } from './components/MultiplayerLobby';
 import { PlayerStrip } from './components/PlayerStrip';
 import { ProfilePage } from './components/ProfilePage';
 import { PromotionModal } from './components/PromotionModal';
+import { ServerUrlModal } from './components/ServerUrlModal';
 import { applyEloUpdate } from './game/accountLogic';
 import { getStageById } from './game/campaignConfig';
 import { getOutcomeLabelId } from './game/chessRules';
+import {
+  getOpponentInfoInRoom,
+  getPlayerColorInRoom,
+} from './game/multiplayerLogic';
 import {
   applyCampaignMatchResult,
   getCampaignSummaryStats,
   loadCampaignProgress,
   saveCampaignProgress,
 } from './game/progressStore';
-import { useChessGame, type CampaignMatchOutcomeMeta } from './hooks/useChessGame';
+import {
+  useChessGame,
+  type CampaignMatchOutcomeMeta,
+  type OnlineMoveEmitPayload,
+} from './hooks/useChessGame';
 import {
   fetchLeaderboard,
   getConnectionMode,
@@ -41,9 +51,21 @@ import {
   probeCloudConnection,
   recordMatchOutcome,
   registerAccount,
+  resetCloudCooldown,
   updatePlayerProfile,
   upgradeGuestAccount,
 } from './services/accountService';
+import {
+  computeSimulatedFriendReply,
+  createRoom,
+  fetchOpenRooms,
+  fetchRoomByCode,
+  joinRoom,
+  resignOrCancelRoom,
+  simulateFriendJoin,
+  submitOnlineMove,
+  subscribeRoomBroadcast,
+} from './services/multiplayerService';
 import type {
   AuthModalMode,
   AvatarId,
@@ -56,7 +78,10 @@ import type {
   CampaignProgressState,
   CampaignStageConfig,
   ColorPreference,
+  MatchOutcome,
+  PieceColor,
 } from './types/chess';
+import type { MultiplayerRoom } from './types/multiplayer';
 
 export default function App() {
   const [screen, setScreen] = useState<AppScreen>(() => {
@@ -70,6 +95,9 @@ export default function App() {
       }
       if (params.get('screen') === 'profile') {
         return 'profile';
+      }
+      if (params.get('screen') === 'multiplayer') {
+        return 'multiplayer';
       }
     }
     return 'menu';
@@ -91,11 +119,45 @@ export default function App() {
     getConnectionMode()
   );
   const [authModalMode, setAuthModalMode] = useState<AuthModalMode | null>(null);
+  const [serverUrlModalOpen, setServerUrlModalOpen] = useState(false);
   const [leaderboard, setLeaderboard] = useState<LeaderboardEntry[]>([]);
   const [leaderboardLoading, setLeaderboardLoading] = useState(false);
 
+  // Stage 4 Multiplayer Online state
+  const [waitingRoom, setWaitingRoom] = useState<MultiplayerRoom | null>(null);
+  const waitingRoomRef = useRef<MultiplayerRoom | null>(null);
+  waitingRoomRef.current = waitingRoom;
+
+  const [activeRoom, setActiveRoom] = useState<MultiplayerRoom | null>(null);
+  const activeRoomRef = useRef<MultiplayerRoom | null>(null);
+  activeRoomRef.current = activeRoom;
+
+  const [openRooms, setOpenRooms] = useState<MultiplayerRoom[]>([]);
+  const [openRoomsLoading, setOpenRoomsLoading] = useState(false);
+  const [mpActionLoading, setMpActionLoading] = useState(false);
+  const [mpError, setMpError] = useState<string | null>(null);
+
+  const lastAppliedMoveCountRef = useRef(0);
+  const simReplyTimerRef = useRef<number | null>(null);
+  const onlineFinishedRoomRef = useRef<string | null>(null);
+  const onlineMyColorRef = useRef<PieceColor>('w');
+  const remoteResignFlagRef = useRef(false);
+
   const [lastSelectedStageId, setLastSelectedStageId] = useState(1);
   const [mobileHistoryOpen, setMobileHistoryOpen] = useState(false);
+
+  const clearSimReplyTimer = useCallback(() => {
+    if (simReplyTimerRef.current !== null) {
+      window.clearTimeout(simReplyTimerRef.current);
+      simReplyTimerRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      clearSimReplyTimer();
+    };
+  }, [clearSimReplyTimer]);
 
   const refreshLeaderboard = useCallback(async (activeProf?: PlayerProfile | null) => {
     setLeaderboardLoading(true);
@@ -169,14 +231,322 @@ export default function App() {
     []
   );
 
-  const game = useChessGame({ onCampaignMatchEnd: handleCampaignMatchEnd });
+  const gameRef = useRef<ReturnType<typeof useChessGame> | null>(null);
+
+  const scheduleSimulatedReply = useCallback(
+    (room: MultiplayerRoom, myColor: PieceColor) => {
+      if (!room.isSimulated || room.status !== 'playing' || room.turn === myColor) {
+        return;
+      }
+      clearSimReplyTimer();
+      simReplyTimerRef.current = window.setTimeout(() => {
+        simReplyTimerRef.current = null;
+        void computeSimulatedFriendReply(room).then((replyRoom) => {
+          if (!replyRoom || !replyRoom.lastMove) return;
+          if (activeRoomRef.current?.roomCode !== replyRoom.roomCode) return;
+          if (replyRoom.moveCount <= lastAppliedMoveCountRef.current) return;
+
+          lastAppliedMoveCountRef.current = replyRoom.moveCount;
+          activeRoomRef.current = replyRoom;
+          setActiveRoom(replyRoom);
+          gameRef.current?.applyRemoteMove({
+            from: replyRoom.lastMove.from,
+            to: replyRoom.lastMove.to,
+            promotion: replyRoom.lastMove.promotion,
+          });
+        });
+      }, 950);
+    },
+    [clearSimReplyTimer]
+  );
+
+  const handleOnlineMove = useCallback(
+    (payload: OnlineMoveEmitPayload) => {
+      const currentRoom = activeRoomRef.current;
+      if (!currentRoom) return;
+
+      const isOver = payload.outcome !== 'ongoing';
+      const roomWinner: PieceColor | 'draw' | null = isOver
+        ? payload.winner ?? 'draw'
+        : null;
+      const endReason = isOver ? payload.outcome : null;
+
+      // Optimistically mark local move count so concurrent 1.5s poll won't re-trigger
+      lastAppliedMoveCountRef.current += 1;
+
+      void submitOnlineMove(currentRoom.roomCode, {
+        fen: payload.fen,
+        pgn: payload.pgn,
+        turn: payload.turn,
+        lastMove: {
+          from: payload.from,
+          to: payload.to,
+          promotion: payload.promotion,
+          captured: payload.captured,
+          san: payload.san,
+        },
+        status: isOver ? 'finished' : 'playing',
+        winner: roomWinner,
+        endReason,
+      }).then((res) => {
+        setConnectionMode(res.connectionMode);
+        if (!res.ok) {
+          setMpError(res.error ?? 'Gagal menyinkronkan langkah.');
+          return;
+        }
+        if (res.room) {
+          activeRoomRef.current = res.room;
+          lastAppliedMoveCountRef.current = Math.max(
+            lastAppliedMoveCountRef.current,
+            res.room.moveCount
+          );
+          setActiveRoom(res.room);
+          scheduleSimulatedReply(res.room, onlineMyColorRef.current);
+        }
+      });
+    },
+    [scheduleSimulatedReply]
+  );
+
+  const handleOnlineMatchEnd = useCallback(
+    (params: {
+      result: 'win' | 'draw' | 'loss';
+      outcome: MatchOutcome;
+      winner: PieceColor | null;
+    }): { eloDelta?: number; newElo?: number; roomCode?: string } => {
+      const currentRoom = activeRoomRef.current;
+      if (!currentRoom) return {};
+
+      clearSimReplyTimer();
+
+      if (onlineFinishedRoomRef.current === currentRoom.roomCode) {
+        return { roomCode: currentRoom.roomCode };
+      }
+      onlineFinishedRoomRef.current = currentRoom.roomCode;
+
+      const myColor = onlineMyColorRef.current;
+      const isLocalResign =
+        params.outcome === 'resign' && !remoteResignFlagRef.current;
+      remoteResignFlagRef.current = false;
+
+      if (isLocalResign) {
+        void resignOrCancelRoom(currentRoom.roomCode, 'resign', myColor).then((res) => {
+          setConnectionMode(res.connectionMode);
+          if (res.room) {
+            activeRoomRef.current = res.room;
+            setActiveRoom(res.room);
+          }
+        });
+      }
+
+      const currentProfile = profileRef.current;
+      let eloDelta: number | undefined;
+      let newElo: number | undefined;
+
+      if (currentProfile) {
+        const opponent = getOpponentInfoInRoom(currentRoom, currentProfile.id);
+        const opponentElo = opponent?.elo ?? 800;
+        const optimistic = applyEloUpdate(
+          currentProfile.elo,
+          opponentElo,
+          params.result
+        );
+        eloDelta = optimistic.eloDelta;
+        newElo = optimistic.newElo;
+
+        if (getConnectionMode() === 'local' || currentRoom.isSimulated) {
+          void recordMatchOutcome(currentProfile, {
+            result: params.result,
+            opponentElo,
+          }).then((res) => {
+            setConnectionMode(res.connectionMode);
+            if (res.ok && res.profile) {
+              profileRef.current = res.profile;
+              setProfile(res.profile);
+            }
+          });
+        } else {
+          // Cloud endpoint /api/rooms already updates D1 ELO for both players; mirror locally
+          const nextProfile: PlayerProfile = {
+            ...currentProfile,
+            elo: optimistic.newElo,
+            wins: currentProfile.wins + (params.result === 'win' ? 1 : 0),
+            draws: currentProfile.draws + (params.result === 'draw' ? 1 : 0),
+            losses: currentProfile.losses + (params.result === 'loss' ? 1 : 0),
+          };
+          profileRef.current = nextProfile;
+          setProfile(nextProfile);
+          void refreshLeaderboard(nextProfile);
+        }
+      }
+
+      return { eloDelta, newElo, roomCode: currentRoom.roomCode };
+    },
+    [clearSimReplyTimer, refreshLeaderboard]
+  );
+
+  const game = useChessGame({
+    onCampaignMatchEnd: handleCampaignMatchEnd,
+    onOnlineMove: handleOnlineMove,
+    onOnlineMatchEnd: handleOnlineMatchEnd,
+  });
+  gameRef.current = game;
+
   const campaignStats = getCampaignSummaryStats(progress);
+
+  const refreshOpenRooms = useCallback(async () => {
+    setOpenRoomsLoading(true);
+    try {
+      const res = await fetchOpenRooms();
+      setConnectionMode(res.connectionMode);
+      setOpenRooms(res.rooms);
+    } finally {
+      setOpenRoomsLoading(false);
+    }
+  }, []);
+
+  const ensureActiveProfile = useCallback(async (): Promise<PlayerProfile | null> => {
+    if (profileRef.current) return profileRef.current;
+    const res = await loginAsGuest();
+    setConnectionMode(res.connectionMode);
+    if (res.ok && res.profile) {
+      profileRef.current = res.profile;
+      setProfile(res.profile);
+      return res.profile;
+    }
+    return null;
+  }, []);
+
+  const startOnlineSession = useCallback(
+    (room: MultiplayerRoom) => {
+      clearSimReplyTimer();
+      const myColor =
+        getPlayerColorInRoom(room, profileRef.current?.id) ?? room.hostColor;
+      onlineMyColorRef.current = myColor;
+      onlineFinishedRoomRef.current = null;
+      remoteResignFlagRef.current = false;
+      lastAppliedMoveCountRef.current = room.moveCount;
+      activeRoomRef.current = room;
+      setActiveRoom(room);
+      waitingRoomRef.current = null;
+      setWaitingRoom(null);
+      setMpError(null);
+      setMobileHistoryOpen(false);
+      game.startMatch({
+        mode: 'online',
+        onlineColor: myColor,
+        initialFen: room.fen,
+        initialPgn: room.pgn,
+      });
+      setScreen('playing');
+      scheduleSimulatedReply(room, myColor);
+    },
+    [clearSimReplyTimer, game, scheduleSimulatedReply]
+  );
+
+  const applyIncomingRoomUpdate = useCallback(
+    (room: MultiplayerRoom) => {
+      const currentWaiting = waitingRoomRef.current;
+      if (currentWaiting && room.roomCode === currentWaiting.roomCode) {
+        if (room.status === 'playing' && room.guestId) {
+          startOnlineSession(room);
+          return;
+        }
+        if (room.status === 'cancelled') {
+          waitingRoomRef.current = null;
+          setWaitingRoom(null);
+          void refreshOpenRooms();
+          return;
+        }
+        waitingRoomRef.current = room;
+        setWaitingRoom(room);
+      }
+
+      const currentActive = activeRoomRef.current;
+      if (currentActive && room.roomCode === currentActive.roomCode) {
+        activeRoomRef.current = room;
+        setActiveRoom(room);
+
+        if (room.moveCount > lastAppliedMoveCountRef.current && room.lastMove) {
+          lastAppliedMoveCountRef.current = room.moveCount;
+          if (room.fen !== game.fen) {
+            game.applyRemoteMove({
+              from: room.lastMove.from,
+              to: room.lastMove.to,
+              promotion: room.lastMove.promotion,
+            });
+          }
+        }
+
+        if (room.status === 'finished' && game.phase !== 'gameover') {
+          const endOutcome: MatchOutcome =
+            room.endReason === 'resign'
+              ? 'resign'
+              : room.endReason === 'checkmate'
+                ? 'checkmate'
+                : room.endReason === 'stalemate'
+                  ? 'stalemate'
+                  : room.endReason === 'draw-insufficient'
+                    ? 'draw-insufficient'
+                    : room.endReason === 'draw-repetition'
+                      ? 'draw-repetition'
+                      : room.endReason === 'draw-50move'
+                        ? 'draw-50move'
+                        : 'draw-agreement';
+          const endWinner: PieceColor | null =
+            room.winner === 'w' || room.winner === 'b' ? room.winner : null;
+          if (endOutcome === 'resign') {
+            remoteResignFlagRef.current = true;
+          }
+          game.applyRemoteGameEnd(endOutcome, endWinner);
+        }
+      }
+    },
+    [game, refreshOpenRooms, startOnlineSession]
+  );
+
+  // Sync waiting room / active online match via 1.5s polling + BroadcastChannel
+  useEffect(() => {
+    const targetCode =
+      waitingRoom?.roomCode ??
+      (screen === 'playing' && game.mode === 'online' ? activeRoom?.roomCode : null);
+
+    if (!targetCode) return;
+
+    const unsubscribe = subscribeRoomBroadcast((room) => {
+      if (room.roomCode === targetCode) {
+        applyIncomingRoomUpdate(room);
+      }
+    });
+
+    const intervalId = window.setInterval(() => {
+      void fetchRoomByCode(targetCode).then((res) => {
+        if (res.ok && res.room) {
+          setConnectionMode(res.connectionMode);
+          applyIncomingRoomUpdate(res.room);
+        }
+      });
+    }, 1500);
+
+    return () => {
+      unsubscribe();
+      window.clearInterval(intervalId);
+    };
+  }, [
+    activeRoom?.roomCode,
+    applyIncomingRoomUpdate,
+    game.mode,
+    screen,
+    waitingRoom?.roomCode,
+  ]);
 
   useEffect(() => {
     if (screen === 'menu') {
       document.body.dataset.state = 'menu';
     } else if (screen === 'campaign') {
       document.body.dataset.state = 'campaign';
+    } else if (screen === 'multiplayer') {
+      document.body.dataset.state = 'multiplayer';
     } else {
       document.body.dataset.state = game.phase;
     }
@@ -196,7 +566,11 @@ export default function App() {
         game.toggleSound();
       } else if (e.key.toLowerCase() === 'f') {
         game.flipBoard();
-      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+      } else if (
+        game.mode !== 'online' &&
+        (e.ctrlKey || e.metaKey) &&
+        e.key.toLowerCase() === 'z'
+      ) {
         e.preventDefault();
         game.undoMove();
       }
@@ -206,29 +580,149 @@ export default function App() {
   }, [game, screen]);
 
   const handleOpenCampaign = useCallback(() => {
+    clearSimReplyTimer();
     game.stopSession();
     setScreen('campaign');
-  }, [game]);
+  }, [clearSimReplyTimer, game]);
 
   const handleStartPassAndPlay = useCallback(() => {
+    clearSimReplyTimer();
+    activeRoomRef.current = null;
+    setActiveRoom(null);
     game.startMatch({ mode: 'pass-and-play' });
     setScreen('playing');
-  }, [game]);
+  }, [clearSimReplyTimer, game]);
 
   const handleStartStage = useCallback(
     (stage: CampaignStageConfig, colorPreference: ColorPreference) => {
+      clearSimReplyTimer();
+      activeRoomRef.current = null;
+      setActiveRoom(null);
       setLastSelectedStageId(stage.id);
       game.startMatch({ mode: 'ai', stage, colorPreference });
       setScreen('playing');
     },
-    [game]
+    [clearSimReplyTimer, game]
   );
 
-  const handleBackToMenu = useCallback(() => {
+  const handleOpenMultiplayer = useCallback(() => {
+    clearSimReplyTimer();
     game.stopSession();
+    activeRoomRef.current = null;
+    setActiveRoom(null);
+    setMpError(null);
+    setScreen('multiplayer');
+    void refreshOpenRooms();
+    if (!profileRef.current) {
+      void ensureActiveProfile();
+    }
+  }, [clearSimReplyTimer, ensureActiveProfile, game, refreshOpenRooms]);
+
+  const handleCreateRoom = useCallback(
+    async (colorPref: ColorPreference) => {
+      setMpActionLoading(true);
+      setMpError(null);
+      try {
+        const activeProf = await ensureActiveProfile();
+        if (!activeProf) {
+          setMpError('Silakan masuk akun terlebih dahulu untuk membuat room.');
+          setAuthModalMode('login');
+          return;
+        }
+        const res = await createRoom(activeProf, colorPref);
+        setConnectionMode(res.connectionMode);
+        if (!res.ok || !res.room) {
+          setMpError(res.error ?? 'Gagal membuat room.');
+          return;
+        }
+        waitingRoomRef.current = res.room;
+        setWaitingRoom(res.room);
+        void refreshOpenRooms();
+      } finally {
+        setMpActionLoading(false);
+      }
+    },
+    [ensureActiveProfile, refreshOpenRooms]
+  );
+
+  const handleJoinRoom = useCallback(
+    async (code: string) => {
+      setMpActionLoading(true);
+      setMpError(null);
+      try {
+        const activeProf = await ensureActiveProfile();
+        if (!activeProf) {
+          setMpError('Silakan masuk akun terlebih dahulu untuk bergabung.');
+          setAuthModalMode('login');
+          return;
+        }
+        const res = await joinRoom(activeProf, code);
+        setConnectionMode(res.connectionMode);
+        if (!res.ok || !res.room) {
+          setMpError(res.error ?? 'Gagal bergabung ke room.');
+          return;
+        }
+        if (res.room.status === 'playing') {
+          startOnlineSession(res.room);
+        } else {
+          waitingRoomRef.current = res.room;
+          setWaitingRoom(res.room);
+        }
+      } finally {
+        setMpActionLoading(false);
+      }
+    },
+    [ensureActiveProfile, startOnlineSession]
+  );
+
+  const handleCancelRoom = useCallback(async () => {
+    const current = waitingRoomRef.current;
+    if (!current) return;
+    setMpActionLoading(true);
+    setMpError(null);
+    try {
+      const res = await resignOrCancelRoom(current.roomCode, 'cancel');
+      setConnectionMode(res.connectionMode);
+      waitingRoomRef.current = null;
+      setWaitingRoom(null);
+      void refreshOpenRooms();
+    } finally {
+      setMpActionLoading(false);
+    }
+  }, [refreshOpenRooms]);
+
+  const handleSimulateFriendJoin = useCallback(() => {
+    const current = waitingRoomRef.current;
+    if (!current) return;
+    const started = simulateFriendJoin(current.roomCode);
+    if (!started) {
+      setMpError('Gagal mensimulasikan teman bergabung.');
+      return;
+    }
+    startOnlineSession(started);
+  }, [startOnlineSession]);
+
+  const handleBackToLobby = useCallback(() => {
+    clearSimReplyTimer();
+    game.stopSession();
+    activeRoomRef.current = null;
+    setActiveRoom(null);
+    waitingRoomRef.current = null;
+    setWaitingRoom(null);
+    setMobileHistoryOpen(false);
+    setMpError(null);
+    setScreen('multiplayer');
+    void refreshOpenRooms();
+  }, [clearSimReplyTimer, game, refreshOpenRooms]);
+
+  const handleBackToMenu = useCallback(() => {
+    clearSimReplyTimer();
+    game.stopSession();
+    activeRoomRef.current = null;
+    setActiveRoom(null);
     setMobileHistoryOpen(false);
     setScreen('menu');
-  }, [game]);
+  }, [clearSimReplyTimer, game]);
 
   const handleNextStage = useCallback(
     (nextStageId: number) => {
@@ -244,10 +738,20 @@ export default function App() {
   );
 
   const handleOpenProfile = useCallback(() => {
+    clearSimReplyTimer();
     game.stopSession();
     setScreen('profile');
     void refreshLeaderboard();
-  }, [game, refreshLeaderboard]);
+  }, [clearSimReplyTimer, game, refreshLeaderboard]);
+
+  const handleServerUrlSaved = useCallback(() => {
+    resetCloudCooldown();
+    void probeCloudConnection().then((mode) => {
+      setConnectionMode(mode);
+      void refreshOpenRooms();
+      void refreshLeaderboard();
+    });
+  }, [refreshLeaderboard, refreshOpenRooms]);
 
   const handleAuthSuccess = useCallback(
     (nextProfile: PlayerProfile, nextProgress?: CampaignProgressState) => {
@@ -293,7 +797,7 @@ export default function App() {
     setConnectionMode(res.connectionMode);
     if (!res.ok || !res.profile) return res.error ?? 'Gagal membuat profil tamu.';
     handleAuthSuccess(res.profile, res.campaignProgress);
-    setScreen('profile');
+    setScreen((prev) => (prev === 'multiplayer' ? 'multiplayer' : 'profile'));
     return null;
   }, [handleAuthSuccess]);
 
@@ -349,6 +853,13 @@ export default function App() {
     />
   ) : null;
 
+  const serverUrlModalNode = serverUrlModalOpen ? (
+    <ServerUrlModal
+      onClose={() => setServerUrlModalOpen(false)}
+      onSaved={handleServerUrlSaved}
+    />
+  ) : null;
+
   if (screen === 'menu') {
     return (
       <>
@@ -362,9 +873,37 @@ export default function App() {
           onOpenCampaign={handleOpenCampaign}
           onStartPassAndPlay={handleStartPassAndPlay}
           onOpenProfile={handleOpenProfile}
+          onOpenMultiplayer={handleOpenMultiplayer}
           onOpenAuth={() => setAuthModalMode('login')}
         />
         {authModalNode}
+        {serverUrlModalNode}
+      </>
+    );
+  }
+
+  if (screen === 'multiplayer') {
+    return (
+      <>
+        <MultiplayerLobby
+          profile={profile}
+          connectionMode={connectionMode}
+          waitingRoom={waitingRoom}
+          openRooms={openRooms}
+          openRoomsLoading={openRoomsLoading}
+          actionLoading={mpActionLoading}
+          error={mpError}
+          onBack={handleBackToMenu}
+          onOpenServerSettings={() => setServerUrlModalOpen(true)}
+          onOpenAuth={() => setAuthModalMode('login')}
+          onCreateRoom={(pref) => void handleCreateRoom(pref)}
+          onJoinRoom={(code) => void handleJoinRoom(code)}
+          onCancelRoom={() => void handleCancelRoom()}
+          onRefreshOpenRooms={() => void refreshOpenRooms()}
+          onSimulateFriendJoin={handleSimulateFriendJoin}
+        />
+        {authModalNode}
+        {serverUrlModalNode}
       </>
     );
   }
@@ -383,11 +922,13 @@ export default function App() {
           leaderboardLoading={leaderboardLoading}
           onBack={handleBackToMenu}
           onOpenAuth={(mode) => setAuthModalMode(mode)}
+          onOpenServerSettings={() => setServerUrlModalOpen(true)}
           onUpdateProfile={handleUpdateProfile}
           onLogout={handleLogout}
           onRefreshLeaderboard={() => void refreshLeaderboard()}
         />
         {authModalNode}
+        {serverUrlModalNode}
       </>
     );
   }
@@ -402,6 +943,7 @@ export default function App() {
           onStartStage={handleStartStage}
         />
         {authModalNode}
+        {serverUrlModalNode}
       </>
     );
   }
@@ -421,9 +963,41 @@ export default function App() {
           ? 'Siap dimulai'
           : `Langkah ke-${Math.ceil(game.totalPlies / 2)}`;
 
+  const isOnlineMode = game.mode === 'online';
+  const isMyOnlineTurn = isOnlineMode && game.turn === game.playerColor;
+
   const renderPlayerStrip = (side: 'w' | 'b') => {
     const isWhite = side === 'w';
     const isAiSide = game.mode === 'ai' && game.activeStage && side !== game.playerColor;
+
+    if (isOnlineMode && activeRoom) {
+      const isMe = side === game.playerColor;
+      const opponent = getOpponentInfoInRoom(activeRoom, profile?.id);
+      const label = isMe
+        ? profile?.displayName ?? 'Kamu'
+        : opponent?.name ?? 'Lawan';
+      const subtitle = isMe
+        ? `${profile?.elo ?? 800} ELO`
+        : `${opponent?.elo ?? 800} ELO`;
+      const avatarId = isMe ? profile?.avatarId : opponent?.avatarId;
+
+      return (
+        <PlayerStrip
+          color={side}
+          label={label}
+          subtitle={subtitle}
+          playerAvatarId={avatarId}
+          capturedPieces={
+            isWhite ? game.capturedSummary.byWhite : game.capturedSummary.byBlack
+          }
+          advantage={isWhite ? whiteAdvantage : blackAdvantage}
+          isActive={game.phase === 'playing' && game.turn === side}
+          isInCheck={game.outcome === 'ongoing' && game.inCheck && game.turn === side}
+          isWinner={game.outcome !== 'ongoing' && game.winner === side}
+          activeStatusText={isMe ? 'Giliran Kamu' : 'Menunggu...'}
+        />
+      );
+    }
 
     const label = isAiSide
       ? game.activeStage!.name
@@ -477,20 +1051,24 @@ export default function App() {
           <div className="flex items-center justify-start">
             <button
               type="button"
-              onClick={handleBackToMenu}
-              aria-label="Kembali ke menu utama"
+              onClick={isOnlineMode ? handleBackToLobby : handleBackToMenu}
+              aria-label={isOnlineMode ? 'Kembali ke lobby' : 'Kembali ke menu utama'}
               className="inline-flex items-center gap-1 rounded-full bg-white/10 hover:bg-white/15 border border-white/15 px-3 sm:px-4 py-1.5 text-xs sm:text-sm font-medium text-white transition-all duration-200 active:scale-[0.98] whitespace-nowrap cursor-pointer"
             >
               <ChevronLeft className="w-4 h-4 -ml-1 shrink-0" />
-              <span className="hidden sm:inline">Menu Utama</span>
-              <span className="sm:hidden">Menu</span>
+              <span className="hidden sm:inline">
+                {isOnlineMode ? 'Lobby Mabar' : 'Menu Utama'}
+              </span>
+              <span className="sm:hidden">{isOnlineMode ? 'Lobby' : 'Menu'}</span>
             </button>
           </div>
 
           <h1 className="font-display font-bold text-sm sm:text-base tracking-tight text-white whitespace-nowrap text-center">
-            {game.mode === 'ai' && game.activeStage
-              ? `Stage ${game.activeStage.id} • ${game.activeStage.name}`
-              : 'Kastil Chess'}
+            {isOnlineMode && activeRoom
+              ? `Room ${activeRoom.roomCode}`
+              : game.mode === 'ai' && game.activeStage
+                ? `Stage ${game.activeStage.id} • ${game.activeStage.name}`
+                : 'Kastil Chess'}
           </h1>
 
           <div className="flex items-center justify-end gap-1.5 sm:gap-2">
@@ -553,6 +1131,8 @@ export default function App() {
           <MoveHistoryPanel
             mode={game.mode}
             activeStage={game.activeStage}
+            roomCode={activeRoom?.roomCode ?? null}
+            isMyTurn={isMyOnlineTurn}
             aiThinking={game.aiThinking}
             turn={game.turn}
             inCheck={game.inCheck}
@@ -573,21 +1153,27 @@ export default function App() {
           <div
             aria-label="Kontrol permainan"
             className={`w-full max-w-[min(95vw,calc(100dvh-270px),640px)] lg:hidden grid gap-1.5 pt-1 ${
-              game.mode === 'ai' && game.outcome === 'ongoing'
-                ? 'grid-cols-5'
-                : 'grid-cols-4'
+              isOnlineMode
+                ? game.outcome === 'ongoing'
+                  ? 'grid-cols-3'
+                  : 'grid-cols-2'
+                : game.mode === 'ai' && game.outcome === 'ongoing'
+                  ? 'grid-cols-5'
+                  : 'grid-cols-4'
             }`}
           >
-            <button
-              type="button"
-              onClick={game.undoMove}
-              disabled={!game.canUndo}
-              aria-label="Urungkan langkah terakhir"
-              className="flex flex-col items-center justify-center gap-0.5 min-h-[50px] px-1 rounded-2xl backdrop-blur-md bg-white/[0.08] text-white border border-white/12 transition-all duration-200 active:scale-[0.98] disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer"
-            >
-              <Undo2 className="w-4 h-4" />
-              <span className="text-[10px] font-semibold whitespace-nowrap">Undo</span>
-            </button>
+            {!isOnlineMode && (
+              <button
+                type="button"
+                onClick={game.undoMove}
+                disabled={!game.canUndo}
+                aria-label="Urungkan langkah terakhir"
+                className="flex flex-col items-center justify-center gap-0.5 min-h-[50px] px-1 rounded-2xl backdrop-blur-md bg-white/[0.08] text-white border border-white/12 transition-all duration-200 active:scale-[0.98] disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer"
+              >
+                <Undo2 className="w-4 h-4" />
+                <span className="text-[10px] font-semibold whitespace-nowrap">Undo</span>
+              </button>
+            )}
 
             <button
               type="button"
@@ -620,27 +1206,29 @@ export default function App() {
               </span>
             </button>
 
-            {game.mode === 'ai' && game.outcome === 'ongoing' && (
+            {(game.mode === 'ai' || isOnlineMode) && game.outcome === 'ongoing' && (
               <button
                 type="button"
                 onClick={game.resignGame}
                 aria-label="Menyerah dari pertandingan"
-                className="flex flex-col items-center justify-center gap-0.5 min-h-[50px] px-1 rounded-2xl backdrop-blur-md bg-white/[0.07] text-rose-200 border border-white/12 transition-all duration-200 active:scale-[0.98] cursor-pointer"
+                className="flex flex-col items-center justify-center gap-0.5 min-h-[50px] px-1 rounded-2xl backdrop-blur-md bg-rose-500/18 text-rose-200 border border-rose-400/30 transition-all duration-200 active:scale-[0.98] cursor-pointer"
               >
                 <Flag className="w-4 h-4" />
                 <span className="text-[10px] font-semibold whitespace-nowrap">Nyerah</span>
               </button>
             )}
 
-            <button
-              type="button"
-              onClick={game.resetGame}
-              aria-label="Mulai ulang permainan"
-              className="flex flex-col items-center justify-center gap-0.5 min-h-[50px] px-1 rounded-2xl backdrop-blur-md bg-rose-500/18 text-rose-200 border border-rose-400/30 transition-all duration-200 active:scale-[0.98] cursor-pointer"
-            >
-              <RotateCcw className="w-4 h-4" />
-              <span className="text-[10px] font-semibold whitespace-nowrap">Reset</span>
-            </button>
+            {!isOnlineMode && (
+              <button
+                type="button"
+                onClick={game.resetGame}
+                aria-label="Mulai ulang permainan"
+                className="flex flex-col items-center justify-center gap-0.5 min-h-[50px] px-1 rounded-2xl backdrop-blur-md bg-rose-500/18 text-rose-200 border border-rose-400/30 transition-all duration-200 active:scale-[0.98] cursor-pointer"
+              >
+                <RotateCcw className="w-4 h-4" />
+                <span className="text-[10px] font-semibold whitespace-nowrap">Reset</span>
+              </button>
+            )}
           </div>
         </div>
       </main>
@@ -708,12 +1296,15 @@ export default function App() {
       {game.phase === 'gameover' && game.gameEndSnapshot && (
         <GameOverModal
           snapshot={game.gameEndSnapshot}
-          onPlayAgain={game.resetGame}
+          onPlayAgain={isOnlineMode ? handleBackToLobby : game.resetGame}
           onNextStage={handleNextStage}
           onBackToMenu={handleBackToMenu}
+          onBackToLobby={isOnlineMode ? handleBackToLobby : undefined}
           onUndo={game.undoMove}
         />
       )}
+
+      {serverUrlModalNode}
     </div>
   );
 }

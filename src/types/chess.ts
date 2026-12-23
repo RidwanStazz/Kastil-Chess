@@ -2,7 +2,7 @@ export type PieceColor = 'w' | 'b';
 export type PieceType = 'p' | 'n' | 'b' | 'r' | 'q' | 'k';
 export type PromotionPiece = 'q' | 'r' | 'b' | 'n';
 
-export type AppScreen = 'menu' | 'campaign' | 'playing' | 'profile';
+export type AppScreen = 'menu' | 'campaign' | 'playing' | 'profile' | 'multiplayer';
 export type GamePhase = 'title' | 'playing' | 'gameover';
 
 /**
@@ -164,4 +164,5 @@ export interface GameEndSnapshot {
   starsEarned?: 0 | 1 | 2 | 3;
   eloDelta?: number;
   newElo?: number;
+  roomCode?: string;
 }

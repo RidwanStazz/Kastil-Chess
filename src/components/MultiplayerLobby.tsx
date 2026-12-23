@@ -1,0 +1,483 @@
+import { useState, type FormEvent } from 'react';
+import {
+  Check,
+  ChevronLeft,
+  Copy,
+  Globe,
+  Loader2,
+  LogIn,
+  PlusCircle,
+  RefreshCw,
+  Settings,
+  Shuffle,
+  Users,
+  XCircle,
+} from 'lucide-react';
+import { formatShortElo } from '../game/accountLogic';
+import { normalizeRoomCode } from '../game/multiplayerLogic';
+import type { ConnectionMode, PlayerProfile } from '../types/account';
+import type { ColorPreference } from '../types/chess';
+import type { MultiplayerRoom } from '../types/multiplayer';
+import { ChessPieceSvg } from './ChessPieceSvg';
+import { PlayerAvatar } from './PlayerAvatar';
+
+interface MultiplayerLobbyProps {
+  profile: PlayerProfile | null;
+  connectionMode: ConnectionMode;
+  waitingRoom: MultiplayerRoom | null;
+  openRooms: MultiplayerRoom[];
+  openRoomsLoading: boolean;
+  actionLoading: boolean;
+  error: string | null;
+  onBack: () => void;
+  onOpenServerSettings: () => void;
+  onOpenAuth: () => void;
+  onCreateRoom: (colorPref: ColorPreference) => void;
+  onJoinRoom: (code: string) => void;
+  onCancelRoom: () => void;
+  onRefreshOpenRooms: () => void;
+  onSimulateFriendJoin: () => void;
+}
+
+export function MultiplayerLobby({
+  profile,
+  connectionMode,
+  waitingRoom,
+  openRooms,
+  openRoomsLoading,
+  actionLoading,
+  error,
+  onBack,
+  onOpenServerSettings,
+  onOpenAuth,
+  onCreateRoom,
+  onJoinRoom,
+  onCancelRoom,
+  onRefreshOpenRooms,
+  onSimulateFriendJoin,
+}: MultiplayerLobbyProps) {
+  const [colorPref, setColorPref] = useState<ColorPreference>('w');
+  const [joinCode, setJoinCode] = useState('');
+  const [copied, setCopied] = useState(false);
+
+  const handleCopyCode = async () => {
+    if (!waitingRoom) return;
+    try {
+      await navigator.clipboard.writeText(waitingRoom.roomCode);
+      setCopied(true);
+      globalThis.setTimeout(() => setCopied(false), 1800);
+    } catch {
+      // Fallback silently if clipboard API is blocked in WebView
+      setCopied(true);
+      globalThis.setTimeout(() => setCopied(false), 1800);
+    }
+  };
+
+  const handleJoinSubmit = (e: FormEvent) => {
+    e.preventDefault();
+    onJoinRoom(joinCode);
+  };
+
+  return (
+    <div
+      className="relative min-h-[100dvh] w-full flex flex-col overflow-x-hidden"
+      data-testid="multiplayer-lobby"
+    >
+      {/* Ambient radial backdrop glow */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none fixed inset-0 overflow-hidden"
+      >
+        <div className="absolute -top-24 left-1/2 -translate-x-1/2 w-[560px] h-[340px] rounded-full bg-indigo-500/14 blur-[110px]" />
+        <div className="absolute bottom-16 right-[-80px] w-[360px] h-[280px] rounded-full bg-sky-400/9 blur-[100px]" />
+      </div>
+
+      {/* Sticky Frosted Glass Top Bar */}
+      <header className="sticky top-0 z-30 safe-area-top pb-3 px-3 sm:px-6 backdrop-blur-xl bg-white/[0.06] border-b border-white/10">
+        <div className="max-w-3xl mx-auto grid grid-cols-[1fr_auto_1fr] items-center gap-2">
+          <div className="flex items-center justify-start">
+            <button
+              type="button"
+              onClick={onBack}
+              aria-label="Kembali ke menu utama"
+              className="inline-flex items-center gap-1 rounded-full bg-white/10 hover:bg-white/15 border border-white/15 px-3 sm:px-4 py-1.5 text-xs sm:text-sm font-medium text-white transition-all duration-200 active:scale-[0.98] whitespace-nowrap cursor-pointer"
+            >
+              <ChevronLeft className="w-4 h-4 -ml-1 shrink-0" />
+              <span className="hidden sm:inline">Menu Utama</span>
+              <span className="sm:hidden">Menu</span>
+            </button>
+          </div>
+
+          <h1 className="font-display font-bold text-sm sm:text-base tracking-tight text-white whitespace-nowrap text-center">
+            Multiplayer Online
+          </h1>
+
+          <div className="flex items-center justify-end gap-1.5">
+            <span
+              className={`hidden sm:inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold whitespace-nowrap ${
+                connectionMode === 'cloud'
+                  ? 'bg-emerald-500/15 border-emerald-400/35 text-emerald-200'
+                  : 'bg-sky-500/15 border-sky-400/30 text-sky-200'
+              }`}
+            >
+              <span
+                className={`w-1.5 h-1.5 rounded-full ${
+                  connectionMode === 'cloud' ? 'bg-emerald-400' : 'bg-sky-400'
+                }`}
+              />
+              {connectionMode === 'cloud' ? 'Cloud D1' : 'Lokal / Preview'}
+            </span>
+
+            <button
+              type="button"
+              onClick={onOpenServerSettings}
+              aria-label="Pengaturan Server URL"
+              data-testid="server-url-btn"
+              className="inline-flex items-center justify-center w-8 h-8 rounded-full bg-white/10 hover:bg-white/16 border border-white/15 text-slate-200 transition-all duration-200 active:scale-[0.98] cursor-pointer"
+            >
+              <Settings className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <main className="relative z-10 flex-1 w-full px-3.5 sm:px-6 py-5 sm:py-7 safe-area-bottom">
+        <div className="max-w-2xl mx-auto space-y-4">
+          {/* Active Profile Bar */}
+          {profile ? (
+            <div className="flex items-center justify-between gap-3 px-4 py-3 rounded-3xl backdrop-blur-md bg-white/[0.06] border border-white/10 shadow-md">
+              <div className="flex items-center gap-3 min-w-0">
+                <PlayerAvatar avatarId={profile.avatarId} size="sm" />
+                <div className="min-w-0">
+                  <p className="text-sm font-bold text-white truncate">{profile.displayName}</p>
+                  <p className="text-[11px] font-mono text-amber-300 tabular-nums">
+                    {formatShortElo(profile.elo)} ELO · {profile.isGuest ? 'Akun Tamu' : 'Terdaftar'}
+                  </p>
+                </div>
+              </div>
+              <span
+                className={`sm:hidden inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[10px] font-semibold shrink-0 ${
+                  connectionMode === 'cloud'
+                    ? 'bg-emerald-500/15 border-emerald-400/35 text-emerald-200'
+                    : 'bg-sky-500/15 border-sky-400/30 text-sky-200'
+                }`}
+              >
+                <span
+                  className={`w-1.5 h-1.5 rounded-full ${
+                    connectionMode === 'cloud' ? 'bg-emerald-400' : 'bg-sky-400'
+                  }`}
+                />
+                {connectionMode === 'cloud' ? 'D1' : 'Lokal'}
+              </span>
+            </div>
+          ) : (
+            <div className="flex items-center justify-between gap-3 px-4 py-3.5 rounded-3xl backdrop-blur-md bg-amber-400/10 border border-amber-300/30">
+              <p className="text-xs sm:text-sm text-amber-100">
+                Masuk atau buat profil Tamu otomatis untuk mulai mabar online.
+              </p>
+              <button
+                type="button"
+                onClick={onOpenAuth}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-bold bg-amber-400 text-slate-950 hover:bg-amber-300 whitespace-nowrap transition-all active:scale-[0.98] cursor-pointer shrink-0"
+              >
+                <LogIn className="w-3.5 h-3.5" />
+                <span>Masuk</span>
+              </button>
+            </div>
+          )}
+
+          {error && (
+            <div
+              role="alert"
+              className="rounded-2xl bg-rose-500/18 border border-rose-400/35 px-4 py-2.5 text-xs font-medium text-rose-200"
+            >
+              {error}
+            </div>
+          )}
+
+          {/* Waiting Room View */}
+          {waitingRoom ? (
+            <section
+              data-testid="waiting-room-card"
+              className="rounded-3xl backdrop-blur-md bg-white/[0.08] border border-amber-300/40 p-5 sm:p-7 shadow-[0_20px_48px_-14px_rgba(0,0,0,0.65)] text-center"
+            >
+              <div className="inline-flex items-center gap-2 rounded-full bg-amber-400/15 border border-amber-300/30 px-3.5 py-1 text-xs font-semibold text-amber-300 mb-4">
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                <span>Menunggu teman bergabung...</span>
+              </div>
+
+              <p className="text-xs font-medium text-slate-300/80 uppercase tracking-wider">
+                Kode Room Mabar
+              </p>
+
+              <div className="mt-2 flex items-center justify-center gap-3">
+                <span
+                  data-testid="waiting-room-code"
+                  className="font-mono font-bold text-4xl sm:text-5xl tracking-[0.18em] text-white select-all drop-shadow-[0_4px_18px_rgba(245,185,66,0.35)]"
+                >
+                  {waitingRoom.roomCode}
+                </span>
+              </div>
+
+              <div className="mt-3 flex items-center justify-center gap-2 text-xs text-slate-300/80">
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-white/10 border border-white/10 px-3 py-1">
+                  <span className="w-4 h-4">
+                    <ChessPieceSvg
+                      type="k"
+                      color={waitingRoom.hostColor}
+                      className="w-full h-full"
+                    />
+                  </span>
+                  <span>
+                    Kamu bermain sebagai{' '}
+                    <strong className="text-white">
+                      {waitingRoom.hostColor === 'w' ? 'Putih' : 'Hitam'}
+                    </strong>
+                  </span>
+                </span>
+              </div>
+
+              <div className="mt-6 flex flex-col sm:flex-row items-center justify-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={handleCopyCode}
+                  className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-3 rounded-full font-display font-bold text-sm bg-gradient-to-b from-amber-300 to-amber-400 text-slate-950 hover:from-amber-200 hover:to-amber-300 shadow-[0_10px_24px_-8px_rgba(245,185,66,0.55)] transition-all active:scale-[0.98] cursor-pointer"
+                >
+                  {copied ? (
+                    <>
+                      <Check className="w-4 h-4" />
+                      <span>Kode Disalin!</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="w-4 h-4" />
+                      <span>Salin Kode</span>
+                    </>
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={onCancelRoom}
+                  disabled={actionLoading}
+                  className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-5 py-3 rounded-full text-sm font-semibold bg-rose-500/18 hover:bg-rose-500/26 border border-rose-400/35 text-rose-200 transition-all active:scale-[0.98] disabled:opacity-50 cursor-pointer"
+                >
+                  <XCircle className="w-4 h-4" />
+                  <span>Batalkan Room</span>
+                </button>
+              </div>
+
+              {/* Preview-only simulation helper button */}
+              {connectionMode === 'local' && (
+                <div className="mt-5 pt-5 border-t border-white/10">
+                  <button
+                    type="button"
+                    onClick={onSimulateFriendJoin}
+                    data-testid="simulate-friend-join-btn"
+                    className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-full text-xs sm:text-sm font-semibold bg-sky-500/18 hover:bg-sky-500/26 border border-sky-300/40 text-sky-100 transition-all active:scale-[0.98] cursor-pointer"
+                  >
+                    <span>🤖 Simulasi Teman Join (Tes Preview)</span>
+                  </button>
+                  <p className="text-[11px] text-slate-400 mt-2">
+                    Khusus mode preview: memasukkan lawan otomatis untuk menguji alur langkah &amp; animasi makan.
+                  </p>
+                </div>
+              )}
+            </section>
+          ) : (
+            <>
+              {/* 1. Buat Room Baru */}
+              <section className="rounded-3xl backdrop-blur-md bg-white/[0.07] border border-white/12 p-5 shadow-[0_12px_32px_-12px_rgba(0,0,0,0.52),inset_0_1px_0_rgba(255,255,255,0.16)]">
+                <div className="flex items-center gap-3 mb-4">
+                  <div className="flex items-center justify-center w-11 h-11 rounded-2xl bg-gradient-to-br from-amber-400/28 to-amber-500/10 border border-amber-300/35 text-amber-300 shrink-0">
+                    <PlusCircle className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <h2 className="font-display font-bold text-lg text-white tracking-tight leading-tight">
+                      Buat Room Baru
+                    </h2>
+                    <p className="text-xs text-slate-300/80">
+                      Pilih warna bidakmu dan bagikan kode 6 karakter ke teman.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="grid grid-cols-3 gap-1 p-1 rounded-full bg-white/[0.08] border border-white/12">
+                    <button
+                      type="button"
+                      aria-pressed={colorPref === 'w'}
+                      onClick={() => setColorPref('w')}
+                      className={`inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-full text-xs font-semibold transition-all duration-200 active:scale-[0.98] cursor-pointer ${
+                        colorPref === 'w'
+                          ? 'bg-white text-slate-900 shadow-sm'
+                          : 'text-slate-200 hover:bg-white/10'
+                      }`}
+                    >
+                      <span className="w-4 h-4 shrink-0">
+                        <ChessPieceSvg type="k" color="w" className="w-full h-full" />
+                      </span>
+                      Putih
+                    </button>
+
+                    <button
+                      type="button"
+                      aria-pressed={colorPref === 'b'}
+                      onClick={() => setColorPref('b')}
+                      className={`inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-full text-xs font-semibold transition-all duration-200 active:scale-[0.98] cursor-pointer ${
+                        colorPref === 'b'
+                          ? 'bg-slate-800 text-white border border-white/25 shadow-sm'
+                          : 'text-slate-200 hover:bg-white/10'
+                      }`}
+                    >
+                      <span className="w-4 h-4 shrink-0">
+                        <ChessPieceSvg type="k" color="b" className="w-full h-full" />
+                      </span>
+                      Hitam
+                    </button>
+
+                    <button
+                      type="button"
+                      aria-pressed={colorPref === 'random'}
+                      onClick={() => setColorPref('random')}
+                      className={`inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-full text-xs font-semibold transition-all duration-200 active:scale-[0.98] cursor-pointer ${
+                        colorPref === 'random'
+                          ? 'bg-amber-400 text-slate-950 shadow-sm'
+                          : 'text-slate-200 hover:bg-white/10'
+                      }`}
+                    >
+                      <Shuffle className="w-3.5 h-3.5 shrink-0" />
+                      Acak
+                    </button>
+                  </div>
+
+                  <button
+                    type="button"
+                    data-testid="create-room-btn"
+                    disabled={actionLoading}
+                    onClick={() => onCreateRoom(colorPref)}
+                    className="inline-flex items-center justify-center gap-2 px-6 py-3 rounded-full font-display font-bold text-sm bg-gradient-to-b from-amber-300 to-amber-400 text-slate-950 hover:from-amber-200 hover:to-amber-300 shadow-[0_10px_28px_-8px_rgba(245,185,66,0.6),inset_0_1px_0_rgba(255,255,255,0.65)] disabled:opacity-50 transition-all duration-200 active:scale-[0.98] whitespace-nowrap cursor-pointer"
+                  >
+                    {actionLoading && <Loader2 className="w-4 h-4 animate-spin" />}
+                    <span>Buat Room Mabar</span>
+                  </button>
+                </div>
+              </section>
+
+              {/* 2. Gabung Pakai Kode */}
+              <section className="rounded-3xl backdrop-blur-md bg-white/[0.06] border border-white/10 p-5 shadow-lg">
+                <div className="flex items-center gap-3 mb-3.5">
+                  <div className="flex items-center justify-center w-11 h-11 rounded-2xl bg-gradient-to-br from-sky-400/24 to-indigo-400/14 border border-sky-300/30 text-sky-200 shrink-0">
+                    <Globe className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <h2 className="font-display font-bold text-lg text-white tracking-tight leading-tight">
+                      Gabung Pakai Kode
+                    </h2>
+                    <p className="text-xs text-slate-300/80">
+                      Masukkan kode room 6 karakter dari temanmu.
+                    </p>
+                  </div>
+                </div>
+
+                <form
+                  onSubmit={handleJoinSubmit}
+                  className="flex flex-col sm:flex-row gap-2.5"
+                >
+                  <input
+                    type="text"
+                    inputMode="text"
+                    maxLength={6}
+                    placeholder="KST842"
+                    value={joinCode}
+                    onChange={(e) => setJoinCode(normalizeRoomCode(e.target.value))}
+                    aria-label="Kode room 6 karakter"
+                    className="flex-1 rounded-2xl bg-white/[0.07] border border-white/15 focus:border-sky-300/70 focus:outline-none px-4 py-2.5 font-mono text-base font-bold tracking-[0.2em] uppercase text-white placeholder:text-slate-400/60 placeholder:tracking-[0.2em]"
+                  />
+                  <button
+                    type="submit"
+                    disabled={actionLoading || joinCode.length !== 6}
+                    className="inline-flex items-center justify-center gap-2 px-6 py-2.5 rounded-full font-display font-bold text-sm bg-white/14 hover:bg-white/20 border border-white/18 text-white disabled:opacity-40 disabled:cursor-not-allowed transition-all duration-200 active:scale-[0.98] whitespace-nowrap cursor-pointer"
+                  >
+                    <Users className="w-4 h-4" />
+                    <span>Gabung Room</span>
+                  </button>
+                </form>
+              </section>
+
+              {/* 3. Daftar Room Terbuka */}
+              <section className="rounded-3xl backdrop-blur-md bg-white/[0.06] border border-white/10 p-5 shadow-lg">
+                <div className="flex items-center justify-between gap-2 mb-3.5">
+                  <div>
+                    <h2 className="font-display font-bold text-base text-white tracking-tight">
+                      Daftar Room Terbuka
+                    </h2>
+                    <p className="text-xs text-slate-300/75">
+                      Room yang sedang menunggu lawan — klik Gabung untuk langsung bermain.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={onRefreshOpenRooms}
+                    aria-label="Segarkan daftar room terbuka"
+                    disabled={openRoomsLoading}
+                    className="inline-flex items-center justify-center w-9 h-9 rounded-full bg-white/10 hover:bg-white/15 border border-white/12 text-white transition-all active:scale-[0.98] disabled:opacity-50 cursor-pointer shrink-0"
+                  >
+                    <RefreshCw className={`w-4 h-4 ${openRoomsLoading ? 'animate-spin' : ''}`} />
+                  </button>
+                </div>
+
+                {openRooms.length === 0 ? (
+                  <div className="py-7 text-center rounded-2xl bg-white/[0.03] border border-white/[0.06] px-4">
+                    <p className="text-sm font-medium text-slate-300/80">
+                      Belum ada room terbuka saat ini
+                    </p>
+                    <p className="text-xs text-slate-400 mt-1">
+                      Buat room baru di atas dan bagikan kodenya ke temanmu.
+                    </p>
+                  </div>
+                ) : (
+                  <ul className="space-y-2">
+                    {openRooms.map((room) => (
+                      <li
+                        key={room.roomCode}
+                        className="flex items-center justify-between gap-3 p-3 rounded-2xl bg-white/[0.05] border border-white/10"
+                      >
+                        <div className="flex items-center gap-3 min-w-0">
+                          <PlayerAvatar avatarId={room.hostAvatar} size="sm" />
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-2">
+                              <p className="text-sm font-bold text-white truncate">
+                                {room.hostName}
+                              </p>
+                              <span className="rounded-full bg-white/10 px-2 py-0.5 font-mono text-[10px] font-bold text-amber-300 shrink-0">
+                                {room.roomCode}
+                              </span>
+                            </div>
+                            <p className="text-[11px] text-slate-300/75 tabular-nums">
+                              {formatShortElo(room.hostElo)} ELO · Host:{' '}
+                              {room.hostColor === 'w' ? 'Putih' : 'Hitam'}
+                            </p>
+                          </div>
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={() => onJoinRoom(room.roomCode)}
+                          disabled={actionLoading}
+                          className="inline-flex items-center justify-center px-4 py-1.5 rounded-full text-xs font-bold bg-amber-400 text-slate-950 hover:bg-amber-300 transition-all active:scale-[0.98] disabled:opacity-50 whitespace-nowrap cursor-pointer shrink-0"
+                        >
+                          Gabung
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </section>
+            </>
+          )}
+        </div>
+      </main>
+    </div>
+  );
+}

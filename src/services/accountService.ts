@@ -260,17 +260,21 @@ function upsertLocalUser(profile: PlayerProfile, passwordHash?: string): void {
   saveLocalUsers(users);
 }
 
-interface ApiFetchResult<T> {
+export interface ApiFetchResult<T> {
   reachable: boolean;
   status: number;
   data: T | null;
+}
+
+export function resetCloudCooldown(): void {
+  cloudUnavailableUntil = 0;
 }
 
 /**
  * Safe fetch wrapper that detects when `/api/...` is NOT backed by Cloudflare Pages JSON
  * (for example in AI Studio preview where SPA HTML fallback responds or offline mobile).
  */
-async function tryCloudJson<T extends Record<string, unknown>>(
+export async function apiRequest<T extends Record<string, unknown>>(
   path: string,
   options: RequestInit = {},
   forceRetry = false
@@ -326,6 +330,8 @@ async function tryCloudJson<T extends Record<string, unknown>>(
     globalThis.clearTimeout(timer);
   }
 }
+
+const tryCloudJson = apiRequest;
 
 export function getConnectionMode(): ConnectionMode {
   return detectedMode;

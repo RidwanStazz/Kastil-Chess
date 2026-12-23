@@ -1,0 +1,49 @@
+import type { AvatarId, ConnectionMode } from './account';
+import type { PieceColor, PromotionPiece } from './chess';
+
+export type RoomStatus = 'waiting' | 'playing' | 'finished' | 'cancelled';
+
+export interface RoomLastMove {
+  from: string;
+  to: string;
+  promotion?: PromotionPiece;
+  captured?: string;
+  san?: string;
+}
+
+export interface MultiplayerRoom {
+  roomCode: string;
+  hostId: string;
+  hostName: string;
+  hostAvatar: AvatarId;
+  hostElo: number;
+  guestId: string | null;
+  guestName: string | null;
+  guestAvatar: AvatarId | null;
+  guestElo: number | null;
+  hostColor: PieceColor;
+  fen: string;
+  pgn: string;
+  lastMove: RoomLastMove | null;
+  turn: PieceColor;
+  status: RoomStatus;
+  winner: PieceColor | 'draw' | null;
+  endReason: string | null;
+  moveCount: number;
+  createdAt: string;
+  updatedAt: string;
+  isSimulated?: boolean;
+}
+
+export interface RoomApiResult {
+  ok: boolean;
+  error?: string;
+  connectionMode: ConnectionMode;
+  room?: MultiplayerRoom;
+}
+
+export interface OpenRoomsResult {
+  ok: boolean;
+  connectionMode: ConnectionMode;
+  rooms: MultiplayerRoom[];
+}

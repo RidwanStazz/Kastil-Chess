@@ -8,6 +8,7 @@ interface GameOverModalProps {
   onPlayAgain: () => void;
   onNextStage?: (nextStageId: number) => void;
   onBackToMenu: () => void;
+  onBackToLobby?: () => void;
   onUndo: () => void;
 }
 
@@ -16,9 +17,17 @@ export function GameOverModal({
   onPlayAgain,
   onNextStage,
   onBackToMenu,
+  onBackToLobby,
   onUndo,
 }: GameOverModalProps) {
   const isCampaign = snapshot.mode === 'ai' && Boolean(snapshot.stageId);
+  const isOnline = snapshot.mode === 'online';
+  const playerWonOnline = Boolean(
+    isOnline && snapshot.winner && snapshot.winner === snapshot.playerColor
+  );
+  const playerLostOnline = Boolean(
+    isOnline && snapshot.winner && snapshot.winner !== snapshot.playerColor
+  );
   const playerWonCampaign = Boolean(isCampaign && snapshot.stageCleared);
   const nextStageId =
     isCampaign && snapshot.stageId ? getNextStageId(snapshot.stageId) : null;
@@ -27,23 +36,33 @@ export function GameOverModal({
 
   const titleText = playerWonCampaign
     ? 'Stage Cleared!'
-    : isCampaign && snapshot.winner && snapshot.winner !== snapshot.playerColor
-      ? 'Kalah'
-      : isCheckmate
-        ? 'Skakmat!'
-        : isResign
-          ? 'Permainan Berakhir'
-          : 'Pertandingan Seri';
+    : playerWonOnline
+      ? 'Menang!'
+      : playerLostOnline
+        ? 'Kalah'
+        : isCampaign && snapshot.winner && snapshot.winner !== snapshot.playerColor
+          ? 'Kalah'
+          : isCheckmate
+            ? 'Skakmat!'
+            : isResign
+              ? 'Permainan Berakhir'
+              : 'Pertandingan Seri';
 
   const subtitleText = playerWonCampaign
     ? snapshot.newlyUnlockedStageId
       ? `Stage Berikutnya Terbuka! Kamu mengalahkan ${snapshot.stageName ?? 'AI'}.`
       : `Kamu kembali menaklukkan ${snapshot.stageName ?? 'AI'}!`
-    : isCampaign && snapshot.winner && snapshot.winner !== snapshot.playerColor
-      ? `${snapshot.stageName ?? 'AI'} memenangkan pertandingan (${getOutcomeLabelId(snapshot.outcome, snapshot.winner)})`
-      : isCheckmate
-        ? `${snapshot.winner === 'w' ? 'Putih' : 'Hitam'} memenangkan pertandingan`
-        : getOutcomeLabelId(snapshot.outcome, snapshot.winner).replace(/^Seri —\s*/, '');
+    : isOnline
+      ? snapshot.winner === null
+        ? 'Pertandingan online berakhir seri.'
+        : playerWonOnline
+          ? `Kamu memenangkan duel online (${getOutcomeLabelId(snapshot.outcome, snapshot.winner)})`
+          : `Lawan memenangkan duel online (${getOutcomeLabelId(snapshot.outcome, snapshot.winner)})`
+      : isCampaign && snapshot.winner && snapshot.winner !== snapshot.playerColor
+        ? `${snapshot.stageName ?? 'AI'} memenangkan pertandingan (${getOutcomeLabelId(snapshot.outcome, snapshot.winner)})`
+        : isCheckmate
+          ? `${snapshot.winner === 'w' ? 'Putih' : 'Hitam'} memenangkan pertandingan`
+          : getOutcomeLabelId(snapshot.outcome, snapshot.winner).replace(/^Seri —\s*/, '');
 
   const fullMoves = Math.ceil(snapshot.totalPlies / 2);
   const stars = snapshot.starsEarned ?? 0;
@@ -96,7 +115,9 @@ export function GameOverModal({
         )}
 
         {/* ELO change pill */}
-        {isCampaign && typeof snapshot.eloDelta === 'number' && typeof snapshot.newElo === 'number' && (
+        {(isCampaign || isOnline) &&
+          typeof snapshot.eloDelta === 'number' &&
+          typeof snapshot.newElo === 'number' && (
           <div className="mt-3 flex justify-center">
             <span
               data-testid="gameover-elo-delta"
@@ -166,28 +187,39 @@ export function GameOverModal({
             }`}
           >
             <RotateCcw className="w-4 h-4" />
-            <span>Main Lagi</span>
+            <span>{isOnline ? 'Main Lagi (Buat Room Baru)' : 'Main Lagi'}</span>
           </button>
 
-          <div className="grid grid-cols-2 gap-2">
+          {isOnline ? (
             <button
               type="button"
-              onClick={onUndo}
-              disabled={isResign}
-              className="flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-full font-medium text-xs bg-white/[0.08] border border-white/10 text-slate-200 hover:bg-white/14 disabled:opacity-35 disabled:cursor-not-allowed transition-all duration-200 active:scale-[0.98] cursor-pointer"
-            >
-              <Undo2 className="w-3.5 h-3.5" />
-              <span>Undo</span>
-            </button>
-            <button
-              type="button"
-              onClick={onBackToMenu}
-              className="flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-full font-medium text-xs bg-white/[0.08] border border-white/10 text-slate-200 hover:bg-white/14 transition-all duration-200 active:scale-[0.98] cursor-pointer"
+              onClick={onBackToLobby ?? onBackToMenu}
+              className="flex items-center justify-center gap-1.5 w-full py-2.5 px-3 rounded-full font-medium text-xs bg-white/[0.08] border border-white/10 text-slate-200 hover:bg-white/14 transition-all duration-200 active:scale-[0.98] cursor-pointer"
             >
               <Home className="w-3.5 h-3.5" />
-              <span>Menu Utama</span>
+              <span>Kembali ke Lobby</span>
             </button>
-          </div>
+          ) : (
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={onUndo}
+                disabled={isResign}
+                className="flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-full font-medium text-xs bg-white/[0.08] border border-white/10 text-slate-200 hover:bg-white/14 disabled:opacity-35 disabled:cursor-not-allowed transition-all duration-200 active:scale-[0.98] cursor-pointer"
+              >
+                <Undo2 className="w-3.5 h-3.5" />
+                <span>Undo</span>
+              </button>
+              <button
+                type="button"
+                onClick={onBackToMenu}
+                className="flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-full font-medium text-xs bg-white/[0.08] border border-white/10 text-slate-200 hover:bg-white/14 transition-all duration-200 active:scale-[0.98] cursor-pointer"
+              >
+                <Home className="w-3.5 h-3.5" />
+                <span>Menu Utama</span>
+              </button>
+            </div>
+          )}
         </div>
       </div>
     </div>
