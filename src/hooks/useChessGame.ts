@@ -136,8 +136,8 @@ export function useChessGame(options: UseChessGameOptions = {}) {
   const [gameEndSnapshot, setGameEndSnapshot] = useState<GameEndSnapshot | null>(null);
   const [aiThinking, setAiThinking] = useState(false);
   const [resignedOutcome, setResignedOutcome] = useState<{
-    outcome: 'resign';
-    winner: PieceColor;
+    outcome: 'resign' | 'timeout' | 'draw-agreement';
+    winner: PieceColor | null;
   } | null>(null);
 
   const [soundEnabled, setSoundEnabled] = useState<boolean>(() => {
@@ -741,8 +741,12 @@ export function useChessGame(options: UseChessGameOptions = {}) {
       if (phaseRef.current === 'gameover') return;
       clearTimers();
       cancelAi();
-      if (endOutcome === 'resign' && endWinner) {
-        setResignedOutcome({ outcome: 'resign', winner: endWinner });
+      if (
+        endOutcome === 'resign' ||
+        endOutcome === 'timeout' ||
+        endOutcome === 'draw-agreement'
+      ) {
+        setResignedOutcome({ outcome: endOutcome, winner: endWinner });
       }
       audioEngine.playStalemate();
       finalizeMatchSnapshot(endOutcome, endWinner);

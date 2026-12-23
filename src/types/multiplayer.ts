@@ -3,6 +3,28 @@ import type { PieceColor, PromotionPiece } from './chess';
 
 export type RoomStatus = 'waiting' | 'playing' | 'finished' | 'cancelled';
 
+export type TimeControlSec = 0 | 60 | 180 | 300 | 600;
+
+export const TIME_CONTROL_OPTIONS: readonly TimeControlSec[] = [0, 60, 180, 300, 600] as const;
+
+export interface RoomEmote {
+  id: string;
+  senderId: string;
+  content: string;
+  ts: number;
+}
+
+export interface RoomMeta {
+  timeControlSec: TimeControlSec;
+  whiteTimeMs: number;
+  blackTimeMs: number;
+  turnStartedAt: number | null;
+  drawOfferBy: string | null;
+  rematchRequestedBy: string | null;
+  rematchRoomCode: string | null;
+  lastEmote: RoomEmote | null;
+}
+
 export interface RoomLastMove {
   from: string;
   to: string;
@@ -33,6 +55,7 @@ export interface MultiplayerRoom {
   createdAt: string;
   updatedAt: string;
   isSimulated?: boolean;
+  meta?: RoomMeta;
 }
 
 export interface RoomApiResult {
@@ -42,6 +65,7 @@ export interface RoomApiResult {
   unauthorized?: boolean;
   connectionMode: ConnectionMode;
   room?: MultiplayerRoom;
+  rematchRoom?: MultiplayerRoom;
   guestRefreshedProfile?: PlayerProfile;
 }
 

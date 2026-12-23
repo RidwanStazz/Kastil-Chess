@@ -4,6 +4,11 @@ import type { Env, PagesFunction } from './_types';
 
 const INITIAL_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
 const ROOM_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+const ALLOWED_TIME_CONTROLS = new Set([0, 60, 180, 300, 600]);
+const DEFAULT_TIME_CONTROL_SEC = 300;
+const ALLOWED_EMOTES = new Set(['😂', '🔥', '😱', '👏', 'GG!', 'Waduh!', 'Oops!']);
+const EMOTE_COOLDOWN_MS = 2000;
+const TIMEOUT_TOLERANCE_MS = 500;
 
 interface RoomRow {
   room_code: string;
@@ -28,6 +33,28 @@ interface RoomRow {
   updated_at: string;
 }
 
+interface RoomEmote {
+  id: string;
+  senderId: string;
+  content: string;
+  ts: number;
+}
+
+interface RoomMeta {
+  timeControlSec: number;
+  whiteTimeMs: number;
+  blackTimeMs: number;
+  turnStartedAt: number | null;
+  drawOfferBy: string | null;
+  rematchRequestedBy: string | null;
+  rematchRoomCode: string | null;
+  lastEmote: RoomEmote | null;
+}
+
+interface RoomWithMeta extends RoomRow {
+  meta: RoomMeta;
+}
+
 function generateCode(): string {
   const bytes = new Uint8Array(6);
   crypto.getRandomValues(bytes);
@@ -42,6 +69,146 @@ function normalizeCode(raw: unknown): string | null {
   if (typeof raw !== 'string') return null;
   const clean = raw.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6);
   return /^[A-Z0-9]{6}$/.test(clean) ? clean : null;
+}
+
+function normalizeTimeControlSec(raw: unknown, fallback = DEFAULT_TIME_CONTROL_SEC): number {
+  const num = Number(raw);
+  return Number.isFinite(num) && ALLOWED_TIME_CONTROLS.has(num) ? num : fallback;
+}
+
+function createMeta(timeControlSec: number, turnStartedAt: number | null = null): RoomMeta {
+  const safeSec = normalizeTimeControlSec(timeControlSec, 0);
+  const initialMs = safeSec * 1000;
+  return {
+    timeControlSec: safeSec,
+    whiteTimeMs: initialMs,
+    blackTimeMs: initialMs,
+    turnStartedAt: safeSec > 0 ? turnStartedAt : null,
+    drawOfferBy: null,
+    rematchRequestedBy: null,
+    rematchRoomCode: null,
+    lastEmote: null,
+  };
+}
+
+function parseMetaJson(raw: string | null | undefined): RoomMeta {
+  if (!raw) return createMeta(0, null);
+  try {
+    const r = JSON.parse(raw) as Record<string, unknown>;
+    const timeControlSec = normalizeTimeControlSec(r.timeControlSec, 0);
+    const fallbackMs = timeControlSec * 1000;
+    const whiteRaw = Number(r.whiteTimeMs);
+    const blackRaw = Number(r.blackTimeMs);
+    const turnStartRaw =
+      r.turnStartedAt === null || r.turnStartedAt === undefined ? null : Number(r.turnStartedAt);
+    const rematchCode = normalizeCode(r.rematchRoomCode);
+
+    let lastEmote: RoomEmote | null = null;
+    if (r.lastEmote && typeof r.lastEmote === 'object') {
+      const e = r.lastEmote as Record<string, unknown>;
+      if (
+        typeof e.id === 'string' &&
+        typeof e.senderId === 'string' &&
+        typeof e.content === 'string' &&
+        ALLOWED_EMOTES.has(e.content) &&
+        Number.isFinite(Number(e.ts))
+      ) {
+        lastEmote = {
+          id: e.id.slice(0, 64),
+          senderId: e.senderId.slice(0, 128),
+          content: e.content,
+          ts: Math.floor(Number(e.ts)),
+        };
+      }
+    }
+
+    return {
+      timeControlSec,
+      whiteTimeMs:
+        timeControlSec > 0 && Number.isFinite(whiteRaw) ? Math.max(0, Math.floor(whiteRaw)) : fallbackMs,
+      blackTimeMs:
+        timeControlSec > 0 && Number.isFinite(blackRaw) ? Math.max(0, Math.floor(blackRaw)) : fallbackMs,
+      turnStartedAt:
+        timeControlSec > 0 && turnStartRaw !== null && Number.isFinite(turnStartRaw) && turnStartRaw > 0
+          ? Math.floor(turnStartRaw)
+          : null,
+      drawOfferBy: typeof r.drawOfferBy === 'string' && r.drawOfferBy ? r.drawOfferBy : null,
+      rematchRequestedBy:
+        typeof r.rematchRequestedBy === 'string' && r.rematchRequestedBy ? r.rematchRequestedBy : null,
+      rematchRoomCode: rematchCode,
+      lastEmote,
+    };
+  } catch {
+    return createMeta(0, null);
+  }
+}
+
+let roomMetaTableReady = false;
+
+async function ensureRoomMetaTable(db: Env['DB']): Promise<void> {
+  if (roomMetaTableReady) return;
+  await db
+    .prepare(
+      `CREATE TABLE IF NOT EXISTS room_meta (
+         room_code TEXT PRIMARY KEY,
+         meta_json TEXT NOT NULL
+       )`
+    )
+    .run();
+  roomMetaTableReady = true;
+}
+
+async function getRoomMeta(db: Env['DB'], roomCode: string): Promise<RoomMeta> {
+  await ensureRoomMetaTable(db);
+  const row = await db
+    .prepare('SELECT meta_json FROM room_meta WHERE room_code = ?1')
+    .bind(roomCode)
+    .first<{ meta_json: string }>();
+  return parseMetaJson(row?.meta_json);
+}
+
+async function saveRoomMeta(db: Env['DB'], roomCode: string, meta: RoomMeta): Promise<void> {
+  await ensureRoomMetaTable(db);
+  await db
+    .prepare('INSERT OR REPLACE INTO room_meta (room_code, meta_json) VALUES (?1, ?2)')
+    .bind(roomCode, JSON.stringify(meta))
+    .run();
+}
+
+async function attachMetaToRooms(db: Env['DB'], rooms: RoomRow[]): Promise<RoomWithMeta[]> {
+  if (rooms.length === 0) return [];
+  await ensureRoomMetaTable(db);
+  const placeholders = rooms.map((_, idx) => `?${idx + 1}`).join(', ');
+  const metaRows = await db
+    .prepare(`SELECT room_code, meta_json FROM room_meta WHERE room_code IN (${placeholders})`)
+    .bind(...rooms.map((r) => r.room_code))
+    .all<{ room_code: string; meta_json: string }>();
+
+  const metaMap = new Map<string, RoomMeta>();
+  for (const row of metaRows.results ?? []) {
+    metaMap.set(row.room_code, parseMetaJson(row.meta_json));
+  }
+
+  return rooms.map((room) => ({
+    ...room,
+    meta: metaMap.get(room.room_code) ?? createMeta(0, null),
+  }));
+}
+
+async function getRoomWithMeta(db: Env['DB'], roomCode: string): Promise<RoomWithMeta | null> {
+  const room = await db
+    .prepare(
+      `SELECT room_code, host_id, host_name, host_avatar, host_elo,
+              guest_id, guest_name, guest_avatar, guest_elo,
+              host_color, fen, pgn, last_move_json, turn, status,
+              winner, end_reason, move_count, created_at, updated_at
+       FROM rooms WHERE room_code = ?1`
+    )
+    .bind(roomCode)
+    .first<RoomRow>();
+  if (!room) return null;
+  const meta = await getRoomMeta(db, roomCode);
+  return { ...room, meta };
 }
 
 function computeEloDelta(
@@ -165,9 +332,10 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
        LIMIT 10`
     ).all<RoomRow>();
 
+    const rooms = await attachMetaToRooms(env.DB, result.results ?? []);
     return jsonResponse({
       ok: true,
-      rooms: result.results ?? [],
+      rooms,
     });
   }
 
@@ -176,16 +344,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
     return jsonResponse({ ok: false, error: 'Kode room tidak valid (6 karakter).' }, 400);
   }
 
-  const room = await env.DB.prepare(
-    `SELECT room_code, host_id, host_name, host_avatar, host_elo,
-            guest_id, guest_name, guest_avatar, guest_elo,
-            host_color, fen, pgn, last_move_json, turn, status,
-            winner, end_reason, move_count, created_at, updated_at
-     FROM rooms WHERE room_code = ?1`
-  )
-    .bind(code)
-    .first<RoomRow>();
-
+  const room = await getRoomWithMeta(env.DB, code);
   if (!room) {
     return jsonResponse({ ok: false, error: 'Room tidak ditemukan.' }, 404);
   }
@@ -215,7 +374,8 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   }
 
   const action = typeof body.action === 'string' ? body.action.toLowerCase() : '';
-  const now = new Date().toISOString();
+  const nowMs = Date.now();
+  const now = new Date(nowMs).toISOString();
 
   if (action === 'create') {
     const pref = body.hostColor ?? body.host_color;
@@ -227,6 +387,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
           : crypto.getRandomValues(new Uint8Array(1))[0] % 2 === 0
             ? 'w'
             : 'b';
+    const timeControlSec = normalizeTimeControlSec(body.timeControlSec, DEFAULT_TIME_CONTROL_SEC);
 
     let roomCode = generateCode();
     for (let attempt = 0; attempt < 5; attempt += 1) {
@@ -258,10 +419,10 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
       )
       .run();
 
-    const created = await env.DB.prepare('SELECT * FROM rooms WHERE room_code = ?1')
-      .bind(roomCode)
-      .first<RoomRow>();
+    const meta = createMeta(timeControlSec, null);
+    await saveRoomMeta(env.DB, roomCode, meta);
 
+    const created = await getRoomWithMeta(env.DB, roomCode);
     return jsonResponse({ ok: true, room: created }, 201);
   }
 
@@ -271,10 +432,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
       return jsonResponse({ ok: false, error: 'Kode room tidak valid (6 karakter).' }, 400);
     }
 
-    const existing = await env.DB.prepare('SELECT * FROM rooms WHERE room_code = ?1')
-      .bind(code)
-      .first<RoomRow>();
-
+    const existing = await getRoomWithMeta(env.DB, code);
     if (!existing) {
       return jsonResponse({ ok: false, error: 'Room tidak ditemukan.' }, 404);
     }
@@ -298,10 +456,14 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
       return jsonResponse({ ok: false, error: 'Room sudah diisi pemain lain.' }, 409);
     }
 
-    const updated = await env.DB.prepare('SELECT * FROM rooms WHERE room_code = ?1')
-      .bind(code)
-      .first<RoomRow>();
+    if (existing.meta.timeControlSec > 0 && existing.meta.turnStartedAt === null) {
+      await saveRoomMeta(env.DB, code, {
+        ...existing.meta,
+        turnStartedAt: nowMs,
+      });
+    }
 
+    const updated = await getRoomWithMeta(env.DB, code);
     return jsonResponse({ ok: true, room: updated });
   }
 
@@ -311,10 +473,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
       return jsonResponse({ ok: false, error: 'Kode room tidak valid.' }, 400);
     }
 
-    const room = await env.DB.prepare('SELECT * FROM rooms WHERE room_code = ?1')
-      .bind(code)
-      .first<RoomRow>();
-
+    const room = await getRoomWithMeta(env.DB, code);
     if (!room) {
       return jsonResponse({ ok: false, error: 'Room tidak ditemukan.' }, 404);
     }
@@ -334,7 +493,10 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     }
 
     const lastMoveJson = sanitizeLastMove(body.lastMove ?? body.last_move_json);
-    const fen = typeof body.fen === 'string' && body.fen.trim().length > 10 && body.fen.length < 180 ? body.fen.trim() : null;
+    const fen =
+      typeof body.fen === 'string' && body.fen.trim().length > 10 && body.fen.length < 180
+        ? body.fen.trim()
+        : null;
     const pgn = typeof body.pgn === 'string' && body.pgn.length < 12000 ? body.pgn : room.pgn;
     const nextTurn = body.turn === 'w' || body.turn === 'b' ? body.turn : myColor === 'w' ? 'b' : 'w';
 
@@ -360,32 +522,309 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
            move_count = move_count + 1, updated_at = ?8
        WHERE room_code = ?9 AND status = 'playing' AND turn = ?10`
     )
-      .bind(
-        fen,
-        pgn,
-        lastMoveJson,
-        nextTurn,
-        rawStatus,
-        winner,
-        endReason,
-        now,
-        code,
-        myColor
-      )
+      .bind(fen, pgn, lastMoveJson, nextTurn, rawStatus, winner, endReason, now, code, myColor)
       .run();
 
     if ((moveRes.meta?.changes ?? 0) === 0) {
       return jsonResponse({ ok: false, error: 'Giliran telah berubah, coba segarkan room.' }, 409);
     }
 
+    // Update clocks and clear any active draw offer on every move
+    const nextMeta: RoomMeta = {
+      ...room.meta,
+      drawOfferBy: null,
+    };
+    if (nextMeta.timeControlSec > 0) {
+      const elapsed =
+        nextMeta.turnStartedAt !== null && nextMeta.turnStartedAt > 0
+          ? Math.max(0, nowMs - nextMeta.turnStartedAt)
+          : 0;
+      if (myColor === 'w') {
+        nextMeta.whiteTimeMs = Math.max(0, nextMeta.whiteTimeMs - elapsed);
+      } else {
+        nextMeta.blackTimeMs = Math.max(0, nextMeta.blackTimeMs - elapsed);
+      }
+      nextMeta.turnStartedAt = rawStatus === 'playing' ? nowMs : null;
+    }
+    await saveRoomMeta(env.DB, code, nextMeta);
+
     if (rawStatus === 'finished' && winner) {
       await applyMatchStatsToUsers(env, room, winner, now);
     }
 
-    const updated = await env.DB.prepare('SELECT * FROM rooms WHERE room_code = ?1')
-      .bind(code)
-      .first<RoomRow>();
+    const updated = await getRoomWithMeta(env.DB, code);
+    return jsonResponse({ ok: true, room: updated });
+  }
 
+  if (action === 'offer_draw') {
+    const code = normalizeCode(body.roomCode ?? body.room_code ?? body.code);
+    if (!code) {
+      return jsonResponse({ ok: false, error: 'Kode room tidak valid.' }, 400);
+    }
+    const room = await getRoomWithMeta(env.DB, code);
+    if (!room) {
+      return jsonResponse({ ok: false, error: 'Room tidak ditemukan.' }, 404);
+    }
+    if (room.status !== 'playing') {
+      return jsonResponse({ ok: false, error: 'Pertandingan tidak sedang berlangsung.' }, 409);
+    }
+    if (room.host_id !== user.id && room.guest_id !== user.id) {
+      return jsonResponse({ ok: false, error: 'Kamu bukan pemain dalam room ini.' }, 403);
+    }
+
+    const nextMeta: RoomMeta = {
+      ...room.meta,
+      drawOfferBy: user.id,
+    };
+    await saveRoomMeta(env.DB, code, nextMeta);
+    await env.DB.prepare('UPDATE rooms SET updated_at = ?1 WHERE room_code = ?2')
+      .bind(now, code)
+      .run();
+
+    const updated = await getRoomWithMeta(env.DB, code);
+    return jsonResponse({ ok: true, room: updated });
+  }
+
+  if (action === 'respond_draw') {
+    const code = normalizeCode(body.roomCode ?? body.room_code ?? body.code);
+    const response = body.response === 'accept' ? 'accept' : body.response === 'decline' ? 'decline' : null;
+    if (!code || !response) {
+      return jsonResponse({ ok: false, error: 'Permintaan respons remis tidak valid.' }, 400);
+    }
+    const room = await getRoomWithMeta(env.DB, code);
+    if (!room) {
+      return jsonResponse({ ok: false, error: 'Room tidak ditemukan.' }, 404);
+    }
+    if (room.status !== 'playing') {
+      return jsonResponse({ ok: false, error: 'Pertandingan tidak sedang berlangsung.' }, 409);
+    }
+    if (room.host_id !== user.id && room.guest_id !== user.id) {
+      return jsonResponse({ ok: false, error: 'Kamu bukan pemain dalam room ini.' }, 403);
+    }
+    if (!room.meta.drawOfferBy || room.meta.drawOfferBy === user.id) {
+      return jsonResponse({ ok: false, error: 'Tidak ada tawaran remis dari lawan.' }, 409);
+    }
+
+    if (response === 'decline') {
+      await saveRoomMeta(env.DB, code, { ...room.meta, drawOfferBy: null });
+      await env.DB.prepare('UPDATE rooms SET updated_at = ?1 WHERE room_code = ?2')
+        .bind(now, code)
+        .run();
+      const updated = await getRoomWithMeta(env.DB, code);
+      return jsonResponse({ ok: true, room: updated });
+    }
+
+    const res = await env.DB.prepare(
+      `UPDATE rooms
+       SET status = 'finished', winner = 'draw', end_reason = 'draw_agreement', updated_at = ?1
+       WHERE room_code = ?2 AND status = 'playing'`
+    )
+      .bind(now, code)
+      .run();
+
+    await saveRoomMeta(env.DB, code, {
+      ...room.meta,
+      drawOfferBy: null,
+      turnStartedAt: null,
+    });
+
+    if ((res.meta?.changes ?? 0) > 0) {
+      await applyMatchStatsToUsers(env, room, 'draw', now);
+    }
+
+    const updated = await getRoomWithMeta(env.DB, code);
+    return jsonResponse({ ok: true, room: updated });
+  }
+
+  if (action === 'timeout') {
+    const code = normalizeCode(body.roomCode ?? body.room_code ?? body.code);
+    if (!code) {
+      return jsonResponse({ ok: false, error: 'Kode room tidak valid.' }, 400);
+    }
+    const room = await getRoomWithMeta(env.DB, code);
+    if (!room) {
+      return jsonResponse({ ok: false, error: 'Room tidak ditemukan.' }, 404);
+    }
+    if (room.host_id !== user.id && room.guest_id !== user.id) {
+      return jsonResponse({ ok: false, error: 'Kamu bukan pemain dalam room ini.' }, 403);
+    }
+    if (room.status !== 'playing') {
+      return jsonResponse({ ok: true, room });
+    }
+    if (room.meta.timeControlSec <= 0 || room.meta.turnStartedAt === null) {
+      return jsonResponse({ ok: false, error: 'Room ini tidak menggunakan timer.' }, 409);
+    }
+
+    const elapsed = Math.max(0, nowMs - room.meta.turnStartedAt);
+    const activeRemaining =
+      room.turn === 'w' ? room.meta.whiteTimeMs - elapsed : room.meta.blackTimeMs - elapsed;
+
+    if (activeRemaining > TIMEOUT_TOLERANCE_MS) {
+      return jsonResponse({ ok: false, error: 'Waktu giliran belum habis.' }, 409);
+    }
+
+    const loserColor: 'w' | 'b' = room.turn === 'b' ? 'b' : 'w';
+    const winnerColor: 'w' | 'b' = loserColor === 'w' ? 'b' : 'w';
+
+    const res = await env.DB.prepare(
+      `UPDATE rooms
+       SET status = 'finished', winner = ?1, end_reason = 'timeout', updated_at = ?2
+       WHERE room_code = ?3 AND status = 'playing'`
+    )
+      .bind(winnerColor, now, code)
+      .run();
+
+    await saveRoomMeta(env.DB, code, {
+      ...room.meta,
+      whiteTimeMs: loserColor === 'w' ? 0 : room.meta.whiteTimeMs,
+      blackTimeMs: loserColor === 'b' ? 0 : room.meta.blackTimeMs,
+      turnStartedAt: null,
+      drawOfferBy: null,
+    });
+
+    if ((res.meta?.changes ?? 0) > 0) {
+      await applyMatchStatsToUsers(env, room, winnerColor, now);
+    }
+
+    const updated = await getRoomWithMeta(env.DB, code);
+    return jsonResponse({ ok: true, room: updated });
+  }
+
+  if (action === 'request_rematch') {
+    const code = normalizeCode(body.roomCode ?? body.room_code ?? body.code);
+    if (!code) {
+      return jsonResponse({ ok: false, error: 'Kode room tidak valid.' }, 400);
+    }
+    const room = await getRoomWithMeta(env.DB, code);
+    if (!room) {
+      return jsonResponse({ ok: false, error: 'Room tidak ditemukan.' }, 404);
+    }
+    if (room.host_id !== user.id && room.guest_id !== user.id) {
+      return jsonResponse({ ok: false, error: 'Kamu bukan pemain dalam room ini.' }, 403);
+    }
+    if (room.status !== 'finished' || !room.guest_id) {
+      return jsonResponse({ ok: false, error: 'Rematch hanya tersedia setelah pertandingan selesai.' }, 409);
+    }
+
+    if (room.meta.rematchRoomCode) {
+      const existingRematch = await getRoomWithMeta(env.DB, room.meta.rematchRoomCode);
+      if (existingRematch) {
+        return jsonResponse({ ok: true, room, rematchRoom: existingRematch });
+      }
+    }
+
+    if (!room.meta.rematchRequestedBy || room.meta.rematchRequestedBy === user.id) {
+      await saveRoomMeta(env.DB, code, {
+        ...room.meta,
+        rematchRequestedBy: user.id,
+      });
+      await env.DB.prepare('UPDATE rooms SET updated_at = ?1 WHERE room_code = ?2')
+        .bind(now, code)
+        .run();
+      const updated = await getRoomWithMeta(env.DB, code);
+      return jsonResponse({ ok: true, room: updated });
+    }
+
+    // Both players agreed to rematch — create a fresh playing room with swapped colors
+    let newRoomCode = generateCode();
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      const taken = await env.DB.prepare('SELECT room_code FROM rooms WHERE room_code = ?1')
+        .bind(newRoomCode)
+        .first<{ room_code: string }>();
+      if (!taken) break;
+      newRoomCode = generateCode();
+    }
+
+    const hostUser = await env.DB.prepare('SELECT elo FROM users WHERE id = ?1')
+      .bind(room.host_id)
+      .first<{ elo: number }>();
+    const guestUser = await env.DB.prepare('SELECT elo FROM users WHERE id = ?1')
+      .bind(room.guest_id)
+      .first<{ elo: number }>();
+
+    const swappedHostColor: 'w' | 'b' = room.host_color === 'w' ? 'b' : 'w';
+
+    await env.DB.prepare(
+      `INSERT INTO rooms (
+         room_code, host_id, host_name, host_avatar, host_elo,
+         guest_id, guest_name, guest_avatar, guest_elo,
+         host_color, fen, pgn, last_move_json, turn, status,
+         winner, end_reason, move_count, created_at, updated_at
+       ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, '', NULL, 'w', 'playing', NULL, NULL, 0, ?12, ?13)`
+    )
+      .bind(
+        newRoomCode,
+        room.host_id,
+        room.host_name,
+        room.host_avatar,
+        hostUser?.elo ?? room.host_elo,
+        room.guest_id,
+        room.guest_name,
+        room.guest_avatar,
+        guestUser?.elo ?? room.guest_elo ?? 800,
+        swappedHostColor,
+        INITIAL_FEN,
+        now,
+        now
+      )
+      .run();
+
+    const rematchMeta = createMeta(
+      room.meta.timeControlSec,
+      room.meta.timeControlSec > 0 ? nowMs : null
+    );
+    await saveRoomMeta(env.DB, newRoomCode, rematchMeta);
+    await saveRoomMeta(env.DB, code, {
+      ...room.meta,
+      rematchRequestedBy: null,
+      rematchRoomCode: newRoomCode,
+    });
+    await env.DB.prepare('UPDATE rooms SET updated_at = ?1 WHERE room_code = ?2')
+      .bind(now, code)
+      .run();
+
+    const updatedOld = await getRoomWithMeta(env.DB, code);
+    const createdRematch = await getRoomWithMeta(env.DB, newRoomCode);
+    return jsonResponse({ ok: true, room: updatedOld, rematchRoom: createdRematch }, 201);
+  }
+
+  if (action === 'send_emote') {
+    const code = normalizeCode(body.roomCode ?? body.room_code ?? body.code);
+    const content = typeof body.content === 'string' ? body.content.trim() : '';
+    if (!code || !ALLOWED_EMOTES.has(content)) {
+      return jsonResponse({ ok: false, error: 'Emote tidak valid.' }, 400);
+    }
+
+    const room = await getRoomWithMeta(env.DB, code);
+    if (!room) {
+      return jsonResponse({ ok: false, error: 'Room tidak ditemukan.' }, 404);
+    }
+    if (room.host_id !== user.id && room.guest_id !== user.id) {
+      return jsonResponse({ ok: false, error: 'Kamu bukan pemain dalam room ini.' }, 403);
+    }
+    if (
+      room.meta.lastEmote &&
+      room.meta.lastEmote.senderId === user.id &&
+      nowMs - room.meta.lastEmote.ts < EMOTE_COOLDOWN_MS
+    ) {
+      return jsonResponse({ ok: false, error: 'Tunggu sebentar sebelum mengirim emote lagi.' }, 429);
+    }
+
+    const emoteId = `${nowMs}_${crypto.getRandomValues(new Uint32Array(1))[0].toString(36)}`;
+    await saveRoomMeta(env.DB, code, {
+      ...room.meta,
+      lastEmote: {
+        id: emoteId,
+        senderId: user.id,
+        content,
+        ts: nowMs,
+      },
+    });
+    await env.DB.prepare('UPDATE rooms SET updated_at = ?1 WHERE room_code = ?2')
+      .bind(now, code)
+      .run();
+
+    const updated = await getRoomWithMeta(env.DB, code);
     return jsonResponse({ ok: true, room: updated });
   }
 
@@ -395,10 +834,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
       return jsonResponse({ ok: false, error: 'Kode room tidak valid.' }, 400);
     }
 
-    const room = await env.DB.prepare('SELECT * FROM rooms WHERE room_code = ?1')
-      .bind(code)
-      .first<RoomRow>();
-
+    const room = await getRoomWithMeta(env.DB, code);
     if (!room) {
       return jsonResponse({ ok: false, error: 'Room tidak ditemukan.' }, 404);
     }
@@ -419,9 +855,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
         .bind(now, code)
         .run();
 
-      const updated = await env.DB.prepare('SELECT * FROM rooms WHERE room_code = ?1')
-        .bind(code)
-        .first<RoomRow>();
+      const updated = await getRoomWithMeta(env.DB, code);
       return jsonResponse({ ok: true, room: updated });
     }
 
@@ -437,13 +871,17 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
         .bind(winner, now, code)
         .run();
 
+      await saveRoomMeta(env.DB, code, {
+        ...room.meta,
+        drawOfferBy: null,
+        turnStartedAt: null,
+      });
+
       if ((res.meta?.changes ?? 0) > 0) {
         await applyMatchStatsToUsers(env, room, winner, now);
       }
 
-      const updated = await env.DB.prepare('SELECT * FROM rooms WHERE room_code = ?1')
-        .bind(code)
-        .first<RoomRow>();
+      const updated = await getRoomWithMeta(env.DB, code);
       return jsonResponse({ ok: true, room: updated });
     }
 

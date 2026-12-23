@@ -2,6 +2,7 @@ import {
   ChevronLeft,
   Flag,
   FlipVertical2,
+  Handshake,
   History,
   Palette,
   RotateCcw,
@@ -41,11 +42,18 @@ import {
   getOutcomeTranslation,
 } from './i18n/i18nLogic';
 import { useLanguage } from './i18n/LanguageContext';
+import { audioEngine } from './game/audioEngine';
 import {
   buildSearchWithoutRoomParam,
+  canSendEmote,
+  computeRemainingClocks,
+  DEFAULT_TIME_CONTROL_SEC,
+  EMOTE_COOLDOWN_MS,
+  EMOTE_DISPLAY_MS,
   extractInviteRoomCodeFromSearch,
   getOpponentInfoInRoom,
   getPlayerColorInRoom,
+  LOW_TIME_WARNING_MS,
 } from './game/multiplayerLogic';
 import {
   applyCampaignMatchResult,
@@ -74,12 +82,19 @@ import {
   verifyCloudSession,
 } from './services/accountService';
 import {
+  claimTimeout,
   computeSimulatedFriendReply,
   createRoom,
   fetchOpenRooms,
   fetchRoomByCode,
   joinRoom,
+  offerDraw,
+  requestRematch,
   resignOrCancelRoom,
+  respondDraw,
+  sendEmote,
+  simulateFriendAcceptRematch,
+  simulateFriendEmote,
   simulateFriendJoin,
   submitOnlineMove,
   subscribeRoomBroadcast,
@@ -99,7 +114,7 @@ import type {
   MatchOutcome,
   PieceColor,
 } from './types/chess';
-import type { MultiplayerRoom } from './types/multiplayer';
+import type { MultiplayerRoom, TimeControlSec } from './types/multiplayer';
 
 export default function App() {
   const { lang, t } = useLanguage();
@@ -197,9 +212,40 @@ export default function App() {
 
   const lastAppliedMoveCountRef = useRef(0);
   const simReplyTimerRef = useRef<number | null>(null);
+  const simEmoteTimerRef = useRef<number | null>(null);
+  const simRematchTimerRef = useRef<number | null>(null);
   const onlineFinishedRoomRef = useRef<string | null>(null);
   const onlineMyColorRef = useRef<PieceColor>('w');
   const remoteResignFlagRef = useRef(false);
+  const timeoutSentRoomRef = useRef<string | null>(null);
+  const lastLowTimeTickSecRef = useRef<number | null>(null);
+  const lastSeenEmoteIdRef = useRef<string | null>(null);
+  const emoteBubbleClearTimerRef = useRef<number | null>(null);
+  const lastSentEmoteAtRef = useRef<number | null>(null);
+  const emoteCooldownTimerRef = useRef<number | null>(null);
+
+  const [passPlayTimeControlSec, setPassPlayTimeControlSec] =
+    useState<TimeControlSec>(DEFAULT_TIME_CONTROL_SEC);
+  const [localClockMs, setLocalClockMs] = useState<{ whiteMs: number; blackMs: number } | null>(
+    null
+  );
+  const localClockRef = useRef<{
+    whiteMs: number;
+    blackMs: number;
+    lastTickAt: number;
+    active: boolean;
+  } | null>(null);
+  const [onlineClockMs, setOnlineClockMs] = useState<{ whiteMs: number; blackMs: number } | null>(
+    null
+  );
+  const [drawActionLoading, setDrawActionLoading] = useState(false);
+  const [rematchActionLoading, setRematchActionLoading] = useState(false);
+  const [emoteCooldownActive, setEmoteCooldownActive] = useState(false);
+  const [activeEmoteBubble, setActiveEmoteBubble] = useState<{
+    id: string;
+    color: PieceColor;
+    content: string;
+  } | null>(null);
 
   const [lastSelectedStageId, setLastSelectedStageId] = useState(1);
   const [mobileHistoryOpen, setMobileHistoryOpen] = useState(false);
@@ -209,11 +255,25 @@ export default function App() {
       window.clearTimeout(simReplyTimerRef.current);
       simReplyTimerRef.current = null;
     }
+    if (simEmoteTimerRef.current !== null) {
+      window.clearTimeout(simEmoteTimerRef.current);
+      simEmoteTimerRef.current = null;
+    }
+    if (simRematchTimerRef.current !== null) {
+      window.clearTimeout(simRematchTimerRef.current);
+      simRematchTimerRef.current = null;
+    }
   }, []);
 
   useEffect(() => {
     return () => {
       clearSimReplyTimer();
+      if (emoteBubbleClearTimerRef.current !== null) {
+        window.clearTimeout(emoteBubbleClearTimerRef.current);
+      }
+      if (emoteCooldownTimerRef.current !== null) {
+        window.clearTimeout(emoteCooldownTimerRef.current);
+      }
     };
   }, [clearSimReplyTimer]);
 
@@ -572,6 +632,32 @@ export default function App() {
     return null;
   }, []);
 
+  const showEmoteBubbleForRoom = useCallback(
+    (room: MultiplayerRoom, emote: { id: string; senderId: string; content: string }) => {
+      if (lastSeenEmoteIdRef.current === emote.id) return;
+      lastSeenEmoteIdRef.current = emote.id;
+      const senderColor: PieceColor =
+        getPlayerColorInRoom(room, emote.senderId) ??
+        (emote.senderId === room.hostId ? room.hostColor : room.hostColor === 'w' ? 'b' : 'w');
+
+      setActiveEmoteBubble({
+        id: emote.id,
+        color: senderColor,
+        content: emote.content,
+      });
+      audioEngine.playEmotePop();
+
+      if (emoteBubbleClearTimerRef.current !== null) {
+        window.clearTimeout(emoteBubbleClearTimerRef.current);
+      }
+      emoteBubbleClearTimerRef.current = window.setTimeout(() => {
+        emoteBubbleClearTimerRef.current = null;
+        setActiveEmoteBubble((prev) => (prev && prev.id === emote.id ? null : prev));
+      }, EMOTE_DISPLAY_MS);
+    },
+    []
+  );
+
   const startOnlineSession = useCallback(
     (room: MultiplayerRoom) => {
       clearSimReplyTimer();
@@ -580,6 +666,12 @@ export default function App() {
       onlineMyColorRef.current = myColor;
       onlineFinishedRoomRef.current = null;
       remoteResignFlagRef.current = false;
+      timeoutSentRoomRef.current = null;
+      lastLowTimeTickSecRef.current = null;
+      lastSeenEmoteIdRef.current = room.meta?.lastEmote?.id ?? null;
+      setActiveEmoteBubble(null);
+      setDrawActionLoading(false);
+      setRematchActionLoading(false);
       lastAppliedMoveCountRef.current = room.moveCount;
       activeRoomRef.current = room;
       setActiveRoom(room);
@@ -587,6 +679,17 @@ export default function App() {
       setWaitingRoom(null);
       setMpError(null);
       setMobileHistoryOpen(false);
+      const initialClocks = computeRemainingClocks(
+        room.meta,
+        room.turn,
+        room.status === 'playing',
+        Date.now()
+      );
+      setOnlineClockMs(
+        initialClocks ? { whiteMs: initialClocks.whiteMs, blackMs: initialClocks.blackMs } : null
+      );
+      localClockRef.current = null;
+      setLocalClockMs(null);
       game.startMatch({
         mode: 'online',
         onlineColor: myColor,
@@ -622,6 +725,25 @@ export default function App() {
         activeRoomRef.current = room;
         setActiveRoom(room);
 
+        if (room.meta?.lastEmote) {
+          showEmoteBubbleForRoom(room, room.meta.lastEmote);
+        }
+
+        // Auto-transition both players seamlessly into rematch room once created
+        if (
+          room.status === 'finished' &&
+          room.meta?.rematchRoomCode &&
+          room.meta.rematchRoomCode !== currentActive.roomCode
+        ) {
+          const nextCode = room.meta.rematchRoomCode;
+          void fetchRoomByCode(nextCode).then((res) => {
+            if (res.ok && res.room && activeRoomRef.current?.roomCode === room.roomCode) {
+              startOnlineSession(res.room);
+            }
+          });
+          return;
+        }
+
         if (room.moveCount > lastAppliedMoveCountRef.current && room.lastMove) {
           lastAppliedMoveCountRef.current = room.moveCount;
           if (room.fen !== game.fen) {
@@ -640,17 +762,19 @@ export default function App() {
           const endOutcome: MatchOutcome =
             room.endReason === 'resign'
               ? 'resign'
-              : room.endReason === 'checkmate'
-                ? 'checkmate'
-                : room.endReason === 'stalemate'
-                  ? 'stalemate'
-                  : room.endReason === 'draw-insufficient'
-                    ? 'draw-insufficient'
-                    : room.endReason === 'draw-repetition'
-                      ? 'draw-repetition'
-                      : room.endReason === 'draw-50move'
-                        ? 'draw-50move'
-                        : 'draw-agreement';
+              : room.endReason === 'timeout'
+                ? 'timeout'
+                : room.endReason === 'checkmate'
+                  ? 'checkmate'
+                  : room.endReason === 'stalemate'
+                    ? 'stalemate'
+                    : room.endReason === 'draw-insufficient'
+                      ? 'draw-insufficient'
+                      : room.endReason === 'draw-repetition'
+                        ? 'draw-repetition'
+                        : room.endReason === 'draw-50move'
+                          ? 'draw-50move'
+                          : 'draw-agreement';
           const endWinner: PieceColor | null =
             room.winner === 'w' || room.winner === 'b' ? room.winner : null;
           if (endOutcome === 'resign') {
@@ -660,7 +784,7 @@ export default function App() {
         }
       }
     },
-    [game, refreshOpenRooms, startOnlineSession]
+    [game, refreshOpenRooms, showEmoteBubbleForRoom, startOnlineSession]
   );
 
   // Sync waiting room / active online match via 1.5s polling + BroadcastChannel
@@ -737,8 +861,129 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [game, screen]);
 
+  const maybePlayLowTimeTick = useCallback(
+    (activeRemainingMs: number) => {
+      if (activeRemainingMs <= 0 || activeRemainingMs >= LOW_TIME_WARNING_MS) {
+        lastLowTimeTickSecRef.current = null;
+        return;
+      }
+      const wholeSec = Math.ceil(activeRemainingMs / 1000);
+      if (lastLowTimeTickSecRef.current !== wholeSec) {
+        lastLowTimeTickSecRef.current = wholeSec;
+        if (game.soundEnabled) {
+          audioEngine.playClockTick();
+        }
+      }
+    },
+    [game.soundEnabled]
+  );
+
+  // Sync Online chess clock from room meta (turnStartedAt, whiteTimeMs, blackTimeMs)
+  useEffect(() => {
+    if (screen !== 'playing' || game.mode !== 'online' || !activeRoom) {
+      setOnlineClockMs(null);
+      return;
+    }
+
+    const meta = activeRoom.meta;
+    if (!meta || meta.timeControlSec <= 0) {
+      setOnlineClockMs(null);
+      return;
+    }
+
+    const updateClocks = () => {
+      const currentRoom = activeRoomRef.current;
+      if (!currentRoom) return;
+      const isPlaying = currentRoom.status === 'playing' && game.phase === 'playing';
+      const calc = computeRemainingClocks(
+        currentRoom.meta,
+        currentRoom.turn,
+        isPlaying,
+        Date.now()
+      );
+      if (!calc) {
+        setOnlineClockMs(null);
+        return;
+      }
+      setOnlineClockMs({ whiteMs: calc.whiteMs, blackMs: calc.blackMs });
+
+      if (isPlaying) {
+        const activeMs = currentRoom.turn === 'w' ? calc.whiteMs : calc.blackMs;
+        maybePlayLowTimeTick(activeMs);
+
+        if (calc.timedOutColor && timeoutSentRoomRef.current !== currentRoom.roomCode) {
+          timeoutSentRoomRef.current = currentRoom.roomCode;
+          const winnerColor: PieceColor = calc.timedOutColor === 'w' ? 'b' : 'w';
+          void claimTimeout(currentRoom.roomCode).then((res) => {
+            setConnectionMode(res.connectionMode);
+            syncRefreshedGuestProfile(res.guestRefreshedProfile);
+            if (res.unauthorized) {
+              handleUnauthorizedSession({ openLogin: true, setMpErr: true });
+              return;
+            }
+            if (res.room) {
+              activeRoomRef.current = res.room;
+              setActiveRoom(res.room);
+            }
+          });
+          gameRef.current?.applyRemoteGameEnd('timeout', winnerColor);
+        }
+      }
+    };
+
+    updateClocks();
+    const id = window.setInterval(updateClocks, 250);
+    return () => window.clearInterval(id);
+  }, [
+    activeRoom,
+    game.mode,
+    game.phase,
+    handleUnauthorizedSession,
+    maybePlayLowTimeTick,
+    screen,
+    syncRefreshedGuestProfile,
+  ]);
+
+  // Sync Pass & Play local chess clock
+  useEffect(() => {
+    if (screen !== 'playing' || game.mode !== 'pass-and-play' || game.phase !== 'playing') {
+      return;
+    }
+    const clockState = localClockRef.current;
+    if (!clockState || !clockState.active) return;
+
+    clockState.lastTickAt = Date.now();
+    const id = window.setInterval(() => {
+      const state = localClockRef.current;
+      if (!state || !state.active) return;
+      const now = Date.now();
+      const elapsed = Math.max(0, now - state.lastTickAt);
+      state.lastTickAt = now;
+
+      if (game.turn === 'w') {
+        state.whiteMs = Math.max(0, state.whiteMs - elapsed);
+      } else {
+        state.blackMs = Math.max(0, state.blackMs - elapsed);
+      }
+
+      setLocalClockMs({ whiteMs: state.whiteMs, blackMs: state.blackMs });
+
+      const activeMs = game.turn === 'w' ? state.whiteMs : state.blackMs;
+      maybePlayLowTimeTick(activeMs);
+
+      if (activeMs <= 0) {
+        state.active = false;
+        const winnerColor: PieceColor = game.turn === 'w' ? 'b' : 'w';
+        gameRef.current?.applyRemoteGameEnd('timeout', winnerColor);
+      }
+    }, 250);
+    return () => window.clearInterval(id);
+  }, [game.mode, game.phase, game.turn, maybePlayLowTimeTick, screen]);
+
   const handleOpenCampaign = useCallback(() => {
     clearSimReplyTimer();
+    localClockRef.current = null;
+    setLocalClockMs(null);
     game.stopSession();
     setScreen('campaign');
   }, [clearSimReplyTimer, game]);
@@ -747,15 +992,51 @@ export default function App() {
     clearSimReplyTimer();
     activeRoomRef.current = null;
     setActiveRoom(null);
+    setOnlineClockMs(null);
+    lastLowTimeTickSecRef.current = null;
+    if (passPlayTimeControlSec > 0) {
+      const ms = passPlayTimeControlSec * 1000;
+      localClockRef.current = {
+        whiteMs: ms,
+        blackMs: ms,
+        lastTickAt: Date.now(),
+        active: true,
+      };
+      setLocalClockMs({ whiteMs: ms, blackMs: ms });
+    } else {
+      localClockRef.current = null;
+      setLocalClockMs(null);
+    }
     game.startMatch({ mode: 'pass-and-play' });
     setScreen('playing');
-  }, [clearSimReplyTimer, game]);
+  }, [clearSimReplyTimer, game, passPlayTimeControlSec]);
+
+  const handleResetGame = useCallback(() => {
+    if (game.mode === 'pass-and-play' && passPlayTimeControlSec > 0) {
+      const ms = passPlayTimeControlSec * 1000;
+      localClockRef.current = {
+        whiteMs: ms,
+        blackMs: ms,
+        lastTickAt: Date.now(),
+        active: true,
+      };
+      setLocalClockMs({ whiteMs: ms, blackMs: ms });
+    } else {
+      localClockRef.current = null;
+      setLocalClockMs(null);
+    }
+    lastLowTimeTickSecRef.current = null;
+    game.resetGame();
+  }, [game, passPlayTimeControlSec]);
 
   const handleStartStage = useCallback(
     (stage: CampaignStageConfig, colorPreference: ColorPreference) => {
       clearSimReplyTimer();
       activeRoomRef.current = null;
       setActiveRoom(null);
+      localClockRef.current = null;
+      setLocalClockMs(null);
+      setOnlineClockMs(null);
       setLastSelectedStageId(stage.id);
       game.startMatch({ mode: 'ai', stage, colorPreference });
       setScreen('playing');
@@ -777,7 +1058,7 @@ export default function App() {
   }, [clearSimReplyTimer, ensureActiveProfile, game, refreshOpenRooms]);
 
   const handleCreateRoom = useCallback(
-    async (colorPref: ColorPreference) => {
+    async (colorPref: ColorPreference, timeControlSec: TimeControlSec) => {
       setMpActionLoading(true);
       setMpError(null);
       try {
@@ -787,7 +1068,7 @@ export default function App() {
           setAuthModalMode('login');
           return;
         }
-        const res = await createRoom(activeProf, colorPref);
+        const res = await createRoom(activeProf, colorPref, timeControlSec);
         setConnectionMode(res.connectionMode);
         syncRefreshedGuestProfile(res.guestRefreshedProfile);
         if (res.unauthorized) {
@@ -933,6 +1214,153 @@ export default function App() {
     }
     startOnlineSession(started);
   }, [startOnlineSession, t]);
+
+  const handleOfferDraw = useCallback(async () => {
+    const currentRoom = activeRoomRef.current;
+    const currentProfile = profileRef.current;
+    if (!currentRoom || !currentProfile || currentRoom.status !== 'playing') return;
+    if (currentRoom.meta?.drawOfferBy === currentProfile.id) return;
+
+    setDrawActionLoading(true);
+    try {
+      const res = await offerDraw(currentRoom.roomCode, currentProfile.id);
+      setConnectionMode(res.connectionMode);
+      syncRefreshedGuestProfile(res.guestRefreshedProfile);
+      if (res.unauthorized) {
+        handleUnauthorizedSession({ openLogin: true, setMpErr: true });
+        return;
+      }
+      if (res.room) {
+        activeRoomRef.current = res.room;
+        setActiveRoom(res.room);
+      }
+    } finally {
+      setDrawActionLoading(false);
+    }
+  }, [handleUnauthorizedSession, syncRefreshedGuestProfile]);
+
+  const handleRespondDraw = useCallback(
+    async (response: 'accept' | 'decline') => {
+      const currentRoom = activeRoomRef.current;
+      if (!currentRoom || currentRoom.status !== 'playing') return;
+      setDrawActionLoading(true);
+      try {
+        const res = await respondDraw(currentRoom.roomCode, response);
+        setConnectionMode(res.connectionMode);
+        syncRefreshedGuestProfile(res.guestRefreshedProfile);
+        if (res.unauthorized) {
+          handleUnauthorizedSession({ openLogin: true, setMpErr: true });
+          return;
+        }
+        if (res.room) {
+          activeRoomRef.current = res.room;
+          setActiveRoom(res.room);
+          if (response === 'accept' && res.room.status === 'finished') {
+            gameRef.current?.applyRemoteGameEnd('draw-agreement', null);
+          }
+        }
+      } finally {
+        setDrawActionLoading(false);
+      }
+    },
+    [handleUnauthorizedSession, syncRefreshedGuestProfile]
+  );
+
+  const handleRequestRematch = useCallback(async () => {
+    const currentRoom = activeRoomRef.current;
+    const currentProfile = profileRef.current;
+    if (!currentRoom || !currentProfile || currentRoom.status !== 'finished') return;
+
+    setRematchActionLoading(true);
+    try {
+      const res = await requestRematch(currentRoom.roomCode, currentProfile.id);
+      setConnectionMode(res.connectionMode);
+      syncRefreshedGuestProfile(res.guestRefreshedProfile);
+      if (res.unauthorized) {
+        handleUnauthorizedSession({ openLogin: true, setMpErr: true });
+        return;
+      }
+      if (res.rematchRoom) {
+        startOnlineSession(res.rematchRoom);
+        return;
+      }
+      if (res.room) {
+        activeRoomRef.current = res.room;
+        setActiveRoom(res.room);
+        // Preview simulation helper: bot auto-accepts rematch with swapped colors
+        if (res.room.isSimulated) {
+          if (simRematchTimerRef.current !== null) {
+            window.clearTimeout(simRematchTimerRef.current);
+          }
+          const oldCode = res.room.roomCode;
+          simRematchTimerRef.current = window.setTimeout(() => {
+            simRematchTimerRef.current = null;
+            const created = simulateFriendAcceptRematch(oldCode);
+            if (created && activeRoomRef.current?.roomCode === oldCode) {
+              startOnlineSession(created.rematchRoom);
+            }
+          }, 950);
+        }
+      }
+    } finally {
+      setRematchActionLoading(false);
+    }
+  }, [handleUnauthorizedSession, startOnlineSession, syncRefreshedGuestProfile]);
+
+  const handleSendEmote = useCallback(
+    async (content: string) => {
+      const currentRoom = activeRoomRef.current;
+      const currentProfile = profileRef.current;
+      if (!currentRoom || !currentProfile) return;
+      const nowMs = Date.now();
+      if (!canSendEmote(lastSentEmoteAtRef.current, nowMs, EMOTE_COOLDOWN_MS)) return;
+
+      lastSentEmoteAtRef.current = nowMs;
+      setEmoteCooldownActive(true);
+      if (emoteCooldownTimerRef.current !== null) {
+        window.clearTimeout(emoteCooldownTimerRef.current);
+      }
+      emoteCooldownTimerRef.current = window.setTimeout(() => {
+        emoteCooldownTimerRef.current = null;
+        setEmoteCooldownActive(false);
+      }, EMOTE_COOLDOWN_MS);
+
+      const res = await sendEmote(currentRoom.roomCode, currentProfile.id, content);
+      setConnectionMode(res.connectionMode);
+      syncRefreshedGuestProfile(res.guestRefreshedProfile);
+      if (res.unauthorized) {
+        handleUnauthorizedSession({ openLogin: true, setMpErr: true });
+        return;
+      }
+      if (res.room) {
+        activeRoomRef.current = res.room;
+        setActiveRoom(res.room);
+        if (res.room.meta?.lastEmote) {
+          showEmoteBubbleForRoom(res.room, res.room.meta.lastEmote);
+        }
+        // Preview simulation helper: bot occasionally replies with a fun emote
+        if (res.room.isSimulated && res.room.status === 'playing') {
+          if (simEmoteTimerRef.current !== null) {
+            window.clearTimeout(simEmoteTimerRef.current);
+          }
+          const targetCode = res.room.roomCode;
+          const replyPool = ['🔥', '😂', '👏', 'GG!'];
+          const reply = replyPool[Math.floor(Math.random() * replyPool.length)];
+          simEmoteTimerRef.current = window.setTimeout(() => {
+            simEmoteTimerRef.current = null;
+            if (activeRoomRef.current?.roomCode !== targetCode) return;
+            const updated = simulateFriendEmote(targetCode, reply);
+            if (updated?.meta?.lastEmote) {
+              activeRoomRef.current = updated;
+              setActiveRoom(updated);
+              showEmoteBubbleForRoom(updated, updated.meta.lastEmote);
+            }
+          }, 1150);
+        }
+      }
+    },
+    [handleUnauthorizedSession, showEmoteBubbleForRoom, syncRefreshedGuestProfile]
+  );
 
   const handleBackToLobby = useCallback(() => {
     clearSimReplyTimer();
@@ -1384,6 +1812,8 @@ export default function App() {
           maxStars={campaignStats.maxStars}
           profile={profile}
           connectionMode={connectionMode}
+          passPlayTimeControlSec={passPlayTimeControlSec}
+          onPassPlayTimeControlChange={setPassPlayTimeControlSec}
           onOpenCampaign={handleOpenCampaign}
           onStartPassAndPlay={handleStartPassAndPlay}
           onOpenProfile={handleOpenProfile}
@@ -1418,7 +1848,7 @@ export default function App() {
           onBack={handleBackToMenu}
           onOpenServerSettings={() => setServerUrlModalOpen(true)}
           onOpenAuth={() => setAuthModalMode('login')}
-          onCreateRoom={(pref) => void handleCreateRoom(pref)}
+          onCreateRoom={(pref, timeSec) => void handleCreateRoom(pref, timeSec)}
           onJoinRoom={(code) => void handleJoinRoom(code)}
           onCancelRoom={() => void handleCancelRoom()}
           onRefreshOpenRooms={() => void refreshOpenRooms()}
@@ -1495,6 +1925,24 @@ export default function App() {
 
   const isOnlineMode = game.mode === 'online';
   const isMyOnlineTurn = isOnlineMode && game.turn === game.playerColor;
+  const activeDrawOfferBy = isOnlineMode ? activeRoom?.meta?.drawOfferBy ?? null : null;
+  const drawOfferPendingByMe = Boolean(
+    isOnlineMode && profile?.id && activeDrawOfferBy === profile.id
+  );
+  const drawOfferFromOpponent = Boolean(
+    isOnlineMode &&
+      game.outcome === 'ongoing' &&
+      activeRoom?.status === 'playing' &&
+      activeDrawOfferBy &&
+      activeDrawOfferBy !== profile?.id
+  );
+  const rematchState: 'idle' | 'requested_by_me' | 'requested_by_opponent' = !isOnlineMode
+    ? 'idle'
+    : activeRoom?.meta?.rematchRequestedBy
+      ? activeRoom.meta.rematchRequestedBy === profile?.id
+        ? 'requested_by_me'
+        : 'requested_by_opponent'
+      : 'idle';
 
   const renderPlayerStrip = (side: 'w' | 'b') => {
     const isWhite = side === 'w';
@@ -1510,6 +1958,15 @@ export default function App() {
         ? `${profile?.elo ?? 800} ${t('common.elo')}`
         : `${opponent?.elo ?? 800} ${t('common.elo')}`;
       const avatarId = isMe ? profile?.avatarId : opponent?.avatarId;
+      const clockMs = onlineClockMs
+        ? isWhite
+          ? onlineClockMs.whiteMs
+          : onlineClockMs.blackMs
+        : null;
+      const emoteBubble =
+        activeEmoteBubble && activeEmoteBubble.color === side
+          ? { id: activeEmoteBubble.id, content: activeEmoteBubble.content }
+          : null;
 
       return (
         <PlayerStrip
@@ -1525,6 +1982,11 @@ export default function App() {
           isInCheck={game.outcome === 'ongoing' && game.inCheck && game.turn === side}
           isWinner={game.outcome !== 'ongoing' && game.winner === side}
           activeStatusText={isMe ? t('arena.yourTurn') : t('arena.waitingShort')}
+          clockMs={clockMs}
+          showEmoteButton={isMe && game.phase === 'playing'}
+          emoteCooldownActive={emoteCooldownActive}
+          emoteBubble={emoteBubble}
+          onSendEmote={(content) => void handleSendEmote(content)}
         />
       );
     }
@@ -1546,6 +2008,12 @@ export default function App() {
       : game.mode === 'ai' && profile
         ? `${profile.elo} ${t('common.elo')}`
         : undefined;
+    const localClockForSide =
+      game.mode === 'pass-and-play' && localClockMs
+        ? isWhite
+          ? localClockMs.whiteMs
+          : localClockMs.blackMs
+        : null;
 
     return (
       <PlayerStrip
@@ -1562,6 +2030,7 @@ export default function App() {
         isInCheck={game.outcome === 'ongoing' && game.inCheck && game.turn === side}
         isWinner={game.outcome !== 'ongoing' && game.winner === side}
         isThinking={Boolean(isAiSide && game.aiThinking && game.phase === 'playing')}
+        clockMs={localClockForSide}
       />
     );
   };
@@ -1655,9 +2124,48 @@ export default function App() {
           {/* Center Board Column */}
           <section
             aria-label={t('arena.boardSectionAria')}
-            className="w-full max-w-[min(95vw,calc(100dvh-270px),640px)] lg:max-w-[min(calc(100dvh-265px),640px)] flex flex-col gap-2 sm:gap-2.5 shrink-0"
+            className={`w-full max-w-[min(95vw,calc(100dvh-270px),640px)] flex flex-col gap-2 sm:gap-2.5 shrink-0 ${
+              drawOfferFromOpponent
+                ? 'lg:max-w-[min(calc(100dvh-320px),590px)]'
+                : 'lg:max-w-[min(calc(100dvh-265px),640px)]'
+            }`}
           >
             {renderPlayerStrip(topColor)}
+
+            {/* Floating iOS Frosted Glass Draw Offer Banner */}
+            {drawOfferFromOpponent && (
+              <div
+                role="alertdialog"
+                aria-label={t('draw.bannerTitle')}
+                data-testid="draw-offer-banner"
+                className="flex flex-wrap items-center justify-between gap-2 rounded-2xl backdrop-blur-xl bg-amber-400/18 border border-amber-300/50 px-3.5 py-2.5 shadow-[0_14px_34px_-12px_rgba(245,185,66,0.45)] animate-modal-pop"
+              >
+                <div className="inline-flex items-center gap-2 text-xs sm:text-sm font-bold text-amber-100">
+                  <Handshake className="w-4 h-4 text-amber-300 shrink-0" />
+                  <span>{t('draw.bannerTitle')}</span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={drawActionLoading}
+                    data-testid="draw-accept-btn"
+                    onClick={() => void handleRespondDraw('accept')}
+                    className="px-3.5 py-1.5 rounded-full text-xs font-bold bg-emerald-400 text-slate-950 hover:bg-emerald-300 transition-all active:scale-[0.96] disabled:opacity-50 cursor-pointer"
+                  >
+                    {t('draw.acceptBtn')}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={drawActionLoading}
+                    data-testid="draw-decline-btn"
+                    onClick={() => void handleRespondDraw('decline')}
+                    className="px-3.5 py-1.5 rounded-full text-xs font-bold bg-white/15 hover:bg-white/22 border border-white/20 text-white transition-all active:scale-[0.96] disabled:opacity-50 cursor-pointer"
+                  >
+                    {t('draw.declineBtn')}
+                  </button>
+                </div>
+              </div>
+            )}
 
             <ChessBoard
               cells={game.boardCells}
@@ -1693,8 +2201,10 @@ export default function App() {
             soundEnabled={game.soundEnabled}
             onFlip={game.flipBoard}
             onUndo={game.undoMove}
-            onReset={game.resetGame}
+            onReset={handleResetGame}
             onResign={game.resignGame}
+            onOfferDraw={isOnlineMode ? () => void handleOfferDraw() : undefined}
+            drawOfferPendingByMe={drawOfferPendingByMe}
             onToggleSound={game.toggleSound}
           />
 
@@ -1704,7 +2214,7 @@ export default function App() {
             className={`w-full max-w-[min(95vw,calc(100dvh-270px),640px)] lg:hidden grid gap-1.5 pt-1 ${
               isOnlineMode
                 ? game.outcome === 'ongoing'
-                  ? 'grid-cols-3'
+                  ? 'grid-cols-4'
                   : 'grid-cols-2'
                 : game.mode === 'ai' && game.outcome === 'ongoing'
                   ? 'grid-cols-5'
@@ -1761,6 +2271,22 @@ export default function App() {
               </span>
             </button>
 
+            {isOnlineMode && game.outcome === 'ongoing' && (
+              <button
+                type="button"
+                onClick={() => void handleOfferDraw()}
+                disabled={drawOfferPendingByMe || drawActionLoading}
+                aria-label={t('draw.offerAria')}
+                data-testid="offer-draw-btn-mobile"
+                className="flex flex-col items-center justify-center gap-0.5 min-h-[50px] px-1 rounded-2xl backdrop-blur-md bg-amber-400/16 text-amber-200 border border-amber-300/35 transition-all duration-200 active:scale-[0.98] disabled:opacity-55 cursor-pointer"
+              >
+                <Handshake className="w-4 h-4" />
+                <span className="text-[10px] font-semibold whitespace-nowrap">
+                  {drawOfferPendingByMe ? t('draw.waitingShort') : t('draw.offerBtn')}
+                </span>
+              </button>
+            )}
+
             {(game.mode === 'ai' || isOnlineMode) && game.outcome === 'ongoing' && (
               <button
                 type="button"
@@ -1778,7 +2304,7 @@ export default function App() {
             {!isOnlineMode && (
               <button
                 type="button"
-                onClick={game.resetGame}
+                onClick={handleResetGame}
                 aria-label={t('arena.resetAria')}
                 className="flex flex-col items-center justify-center gap-0.5 min-h-[50px] px-1 rounded-2xl backdrop-blur-md bg-rose-500/18 text-rose-200 border border-rose-400/30 transition-all duration-200 active:scale-[0.98] cursor-pointer"
               >
@@ -1855,7 +2381,10 @@ export default function App() {
       {game.phase === 'gameover' && game.gameEndSnapshot && !gameOverDismissed && (
         <GameOverModal
           snapshot={game.gameEndSnapshot}
-          onPlayAgain={isOnlineMode ? handleBackToLobby : game.resetGame}
+          rematchState={rematchState}
+          rematchLoading={rematchActionLoading}
+          onRequestRematch={isOnlineMode ? () => void handleRequestRematch() : undefined}
+          onPlayAgain={isOnlineMode ? handleBackToLobby : handleResetGame}
           onNextStage={handleNextStage}
           onBackToMenu={handleBackToMenu}
           onBackToLobby={isOnlineMode ? handleBackToLobby : undefined}

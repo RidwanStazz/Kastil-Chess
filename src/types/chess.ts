@@ -24,7 +24,8 @@ export type MatchOutcome =
   | 'draw-repetition'
   | 'draw-50move'
   | 'draw-agreement'
-  | 'resign';
+  | 'resign'
+  | 'timeout';
 
 export interface PieceInfo {
   type: PieceType;

@@ -83,6 +83,11 @@ export function getOutcomeTranslation(
         lang,
         winner === 'w' ? 'outcome.resignWhite' : 'outcome.resignBlack'
       );
+    case 'timeout':
+      return translateKey(
+        lang,
+        winner === 'w' ? 'outcome.timeoutWhite' : 'outcome.timeoutBlack'
+      );
     case 'ongoing':
     default:
       return translateKey(lang, 'outcome.ongoing');
@@ -156,6 +161,14 @@ const SERVICE_ERROR_EN_MAP: Record<string, string> = {
   'Silakan masuk terlebih dahulu.': 'Please sign in first.',
   'Gagal memperbarui profil.': 'Failed to update profile.',
   'Username sudah terdaftar.': 'Username is already registered.',
+  'Gagal menawarkan remis.': 'Failed to offer a draw.',
+  'Gagal merespons remis.': 'Failed to respond to draw offer.',
+  'Waktu belum habis.': 'Time has not run out yet.',
+  'Waktu giliran belum habis.': 'Turn clock has not expired yet.',
+  'Gagal meminta rematch.': 'Failed to request rematch.',
+  'Gagal mengirim emote.': 'Failed to send emote.',
+  'Emote tidak valid.': 'Invalid emote.',
+  'Tunggu sebentar sebelum mengirim emote lagi.': 'Please wait a moment before sending another emote.',
 };
 
 /**

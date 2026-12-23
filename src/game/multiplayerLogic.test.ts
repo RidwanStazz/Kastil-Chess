@@ -4,15 +4,23 @@ import {
   buildInviteRoomUrl,
   buildSearchWithoutRoomParam,
   buildWhatsAppShareUrl,
+  canSendEmote,
+  computeRemainingClocks,
+  createDefaultRoomMeta,
   extractInviteRoomCodeFromSearch,
+  formatClockMs,
+  formatTimeControlLabel,
   generateRoomCode,
   getOpponentInfoInRoom,
   getPlayerColorInRoom,
   isMobileOrCapacitorEnvironment,
   isShareCancellationError,
+  isValidEmoteContent,
   isValidRoomCode,
   normalizeRoomCode,
+  normalizeRoomMeta,
   normalizeRoomRecord,
+  normalizeTimeControlSec,
   parseLastMoveJson,
 } from './multiplayerLogic';
 import { normalizeServerUrl, validateServerUrl } from '../config/api';
@@ -112,6 +120,66 @@ test('normalizeRoomRecord maps snake_case D1 columns and computes colors/opponen
   assert.equal(getOpponentInfoInRoom(room, 'u1')?.name, 'Kirana');
   assert.equal(getOpponentInfoInRoom(room, 'u2')?.name, 'Ridwan');
   assert.equal(room.lastMove?.from, 'e2');
+  assert.equal(room.meta?.timeControlSec, 0);
+});
+
+test('timer normalization, clock formatting, and countdown deduction work accurately', () => {
+  assert.equal(normalizeTimeControlSec(300), 300);
+  assert.equal(normalizeTimeControlSec(0), 0);
+  assert.equal(normalizeTimeControlSec(999), 300);
+  assert.equal(formatTimeControlLabel(0), '∞');
+  assert.equal(formatTimeControlLabel(60), '1m');
+  assert.equal(formatTimeControlLabel(300), '5m');
+  assert.equal(formatClockMs(0), '00:00');
+  assert.equal(formatClockMs(100), '00:01');
+  assert.equal(formatClockMs(14_200), '00:15');
+  assert.equal(formatClockMs(300_000), '05:00');
+
+  const meta = createDefaultRoomMeta(60, 10_000);
+  assert.equal(meta.whiteTimeMs, 60_000);
+  assert.equal(meta.blackTimeMs, 60_000);
+
+  const mid = computeRemainingClocks(meta, 'w', true, 25_000);
+  assert.deepEqual(mid, { whiteMs: 45_000, blackMs: 60_000, timedOutColor: null });
+
+  const timedOut = computeRemainingClocks(meta, 'w', true, 75_000);
+  assert.deepEqual(timedOut, { whiteMs: 0, blackMs: 60_000, timedOutColor: 'w' });
+
+  const untimed = computeRemainingClocks(createDefaultRoomMeta(0, null), 'w', true, 999_999);
+  assert.equal(untimed, null);
+});
+
+test('room meta normalizes draw/rematch fields and validates emotes and cooldown', () => {
+  const meta = normalizeRoomMeta({
+    timeControlSec: 180,
+    whiteTimeMs: 120_000,
+    blackTimeMs: 110_000,
+    turnStartedAt: 50_000,
+    drawOfferBy: 'u1',
+    rematchRequestedBy: 'u2',
+    rematchRoomCode: 'abc123',
+    lastEmote: { id: 'e1', senderId: 'u1', content: '🔥', ts: 50_100 },
+  });
+  assert.equal(meta.timeControlSec, 180);
+  assert.equal(meta.drawOfferBy, 'u1');
+  assert.equal(meta.rematchRequestedBy, 'u2');
+  assert.equal(meta.rematchRoomCode, 'ABC123');
+  assert.deepEqual(meta.lastEmote, { id: 'e1', senderId: 'u1', content: '🔥', ts: 50_100 });
+
+  const badEmoteMeta = normalizeRoomMeta({
+    timeControlSec: 300,
+    lastEmote: { id: 'e2', senderId: 'u1', content: '<script>', ts: 50_100 },
+  });
+  assert.equal(badEmoteMeta.lastEmote, null);
+
+  assert.equal(isValidEmoteContent('😂'), true);
+  assert.equal(isValidEmoteContent('Waduh!'), true);
+  assert.equal(isValidEmoteContent('Oops!'), true);
+  assert.equal(isValidEmoteContent('hack'), false);
+
+  assert.equal(canSendEmote(null, 1000), true);
+  assert.equal(canSendEmote(1000, 2999), false);
+  assert.equal(canSendEmote(1000, 3500), true);
 });
 
 test('server URL validator rejects unsafe schemes and normalizes trailing slashes', () => {

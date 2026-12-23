@@ -1,11 +1,16 @@
 import { Chess, type Square } from 'chess.js';
 import { aiWorkerClient } from '../game/aiWorkerClient';
 import {
+  createDefaultRoomMeta,
+  DEFAULT_TIME_CONTROL_SEC,
   generateRoomCode,
   INITIAL_CHESS_FEN,
+  isValidEmoteContent,
   isValidRoomCode,
   normalizeRoomCode,
+  normalizeRoomMeta,
   normalizeRoomRecord,
+  normalizeTimeControlSec,
   resolveHostColor,
 } from '../game/multiplayerLogic';
 import { resolveUnauthorizedAction } from '../game/accountLogic';
@@ -24,6 +29,7 @@ import type {
   OpenRoomsResult,
   RoomApiResult,
   RoomLastMove,
+  TimeControlSec,
 } from '../types/multiplayer';
 
 const LOCAL_ROOMS_STORAGE_KEY = 'kastil_chess_local_rooms_v1';
@@ -139,6 +145,7 @@ interface RoomCloudPayload extends Record<string, unknown> {
   ok: boolean;
   error?: string;
   room?: unknown;
+  rematchRoom?: unknown;
 }
 
 async function runAuthenticatedRoomRequest(
@@ -251,12 +258,15 @@ export async function fetchRoomByCode(codeRaw: string): Promise<RoomApiResult> {
 
 export async function createRoom(
   profile: PlayerProfile,
-  colorPref: ColorPreference
+  colorPref: ColorPreference,
+  timeControlSec: TimeControlSec = DEFAULT_TIME_CONTROL_SEC
 ): Promise<RoomApiResult> {
+  const safeTimeControl = normalizeTimeControlSec(timeControlSec, DEFAULT_TIME_CONTROL_SEC);
   const { cloud, unauthorized, guestRefreshedProfile } = await runAuthenticatedRoomRequest(
     {
       action: 'create',
       hostColor: colorPref,
+      timeControlSec: safeTimeControl,
     },
     profile
   );
@@ -325,6 +335,7 @@ export async function createRoom(
     createdAt: now,
     updatedAt: now,
     isSimulated: false,
+    meta: createDefaultRoomMeta(safeTimeControl, null),
   };
 
   upsertLocalRoom(room);
@@ -404,6 +415,7 @@ export async function joinRoom(
     };
   }
 
+  const existingMeta = normalizeRoomMeta(existing.meta);
   const updated: MultiplayerRoom = {
     ...existing,
     guestId: profile.id,
@@ -412,6 +424,10 @@ export async function joinRoom(
     guestElo: profile.elo,
     status: 'playing',
     updatedAt: new Date().toISOString(),
+    meta: {
+      ...existingMeta,
+      turnStartedAt: existingMeta.timeControlSec > 0 ? Date.now() : null,
+    },
   };
 
   upsertLocalRoom(updated);
@@ -468,6 +484,14 @@ export async function submitOnlineMove(
     return { ok: false, error: 'Room lokal tidak ditemukan.', connectionMode: 'local' };
   }
 
+  const nowMs = Date.now();
+  const prevMeta = normalizeRoomMeta(existing.meta);
+  const movedColor: PieceColor = existing.turn;
+  const elapsed =
+    prevMeta.timeControlSec > 0 && prevMeta.turnStartedAt !== null && prevMeta.turnStartedAt > 0
+      ? Math.max(0, nowMs - prevMeta.turnStartedAt)
+      : 0;
+
   const updated: MultiplayerRoom = {
     ...existing,
     fen: payload.fen,
@@ -478,7 +502,15 @@ export async function submitOnlineMove(
     winner: payload.winner,
     endReason: payload.endReason,
     moveCount: existing.moveCount + 1,
-    updatedAt: new Date().toISOString(),
+    updatedAt: new Date(nowMs).toISOString(),
+    meta: {
+      ...prevMeta,
+      whiteTimeMs: movedColor === 'w' ? Math.max(0, prevMeta.whiteTimeMs - elapsed) : prevMeta.whiteTimeMs,
+      blackTimeMs: movedColor === 'b' ? Math.max(0, prevMeta.blackTimeMs - elapsed) : prevMeta.blackTimeMs,
+      turnStartedAt:
+        prevMeta.timeControlSec > 0 && payload.status === 'playing' ? nowMs : null,
+      drawOfferBy: null,
+    },
   };
 
   upsertLocalRoom(updated);
@@ -540,15 +572,437 @@ export async function resignOrCancelRoom(
   }
 
   const winner: PieceColor = actingPlayerColor === 'w' ? 'b' : 'w';
+  const prevMeta = normalizeRoomMeta(existing.meta);
   const finished: MultiplayerRoom = {
     ...existing,
     status: 'finished',
     winner,
     endReason: 'resign',
     updatedAt: now,
+    meta: {
+      ...prevMeta,
+      drawOfferBy: null,
+      turnStartedAt: null,
+    },
   };
   upsertLocalRoom(finished);
   return { ok: true, connectionMode: 'local', room: finished };
+}
+
+export async function offerDraw(
+  roomCode: string,
+  senderId: string
+): Promise<RoomApiResult> {
+  const code = normalizeRoomCode(roomCode);
+  const { cloud, unauthorized, guestRefreshedProfile } = await runAuthenticatedRoomRequest({
+    action: 'offer_draw',
+    roomCode: code,
+  });
+
+  if (unauthorized) {
+    return {
+      ok: false,
+      unauthorized: true,
+      status: 401,
+      error: cloud.data?.error || 'Sesi login berakhir, silakan masuk kembali.',
+      connectionMode: 'cloud',
+      guestRefreshedProfile,
+    };
+  }
+
+  if (cloud.reachable && cloud.data) {
+    if (!cloud.data.ok) {
+      return {
+        ok: false,
+        status: cloud.status,
+        error: cloud.data.error || 'Gagal menawarkan remis.',
+        connectionMode: 'cloud',
+        guestRefreshedProfile,
+      };
+    }
+    return {
+      ok: true,
+      connectionMode: 'cloud',
+      room: normalizeRoomRecord(cloud.data.room) ?? undefined,
+      guestRefreshedProfile,
+    };
+  }
+
+  const existing = loadLocalRooms().find((r) => r.roomCode === code);
+  if (!existing || existing.status !== 'playing') {
+    return { ok: false, error: 'Room tidak ditemukan.', connectionMode: 'local' };
+  }
+  const prevMeta = normalizeRoomMeta(existing.meta);
+  const updated: MultiplayerRoom = {
+    ...existing,
+    updatedAt: new Date().toISOString(),
+    meta: { ...prevMeta, drawOfferBy: senderId },
+  };
+  upsertLocalRoom(updated);
+  return { ok: true, connectionMode: 'local', room: updated };
+}
+
+export async function respondDraw(
+  roomCode: string,
+  response: 'accept' | 'decline'
+): Promise<RoomApiResult> {
+  const code = normalizeRoomCode(roomCode);
+  const { cloud, unauthorized, guestRefreshedProfile } = await runAuthenticatedRoomRequest({
+    action: 'respond_draw',
+    roomCode: code,
+    response,
+  });
+
+  if (unauthorized) {
+    return {
+      ok: false,
+      unauthorized: true,
+      status: 401,
+      error: cloud.data?.error || 'Sesi login berakhir, silakan masuk kembali.',
+      connectionMode: 'cloud',
+      guestRefreshedProfile,
+    };
+  }
+
+  if (cloud.reachable && cloud.data) {
+    if (!cloud.data.ok) {
+      return {
+        ok: false,
+        status: cloud.status,
+        error: cloud.data.error || 'Gagal merespons remis.',
+        connectionMode: 'cloud',
+        guestRefreshedProfile,
+      };
+    }
+    return {
+      ok: true,
+      connectionMode: 'cloud',
+      room: normalizeRoomRecord(cloud.data.room) ?? undefined,
+      guestRefreshedProfile,
+    };
+  }
+
+  const existing = loadLocalRooms().find((r) => r.roomCode === code);
+  if (!existing || existing.status !== 'playing') {
+    return { ok: false, error: 'Room tidak ditemukan.', connectionMode: 'local' };
+  }
+  const prevMeta = normalizeRoomMeta(existing.meta);
+  const updated: MultiplayerRoom =
+    response === 'decline'
+      ? {
+          ...existing,
+          updatedAt: new Date().toISOString(),
+          meta: { ...prevMeta, drawOfferBy: null },
+        }
+      : {
+          ...existing,
+          status: 'finished',
+          winner: 'draw',
+          endReason: 'draw_agreement',
+          updatedAt: new Date().toISOString(),
+          meta: { ...prevMeta, drawOfferBy: null, turnStartedAt: null },
+        };
+  upsertLocalRoom(updated);
+  return { ok: true, connectionMode: 'local', room: updated };
+}
+
+export async function claimTimeout(roomCode: string): Promise<RoomApiResult> {
+  const code = normalizeRoomCode(roomCode);
+  const { cloud, unauthorized, guestRefreshedProfile } = await runAuthenticatedRoomRequest({
+    action: 'timeout',
+    roomCode: code,
+  });
+
+  if (unauthorized) {
+    return {
+      ok: false,
+      unauthorized: true,
+      status: 401,
+      error: cloud.data?.error || 'Sesi login berakhir, silakan masuk kembali.',
+      connectionMode: 'cloud',
+      guestRefreshedProfile,
+    };
+  }
+
+  if (cloud.reachable && cloud.data) {
+    if (!cloud.data.ok) {
+      return {
+        ok: false,
+        status: cloud.status,
+        error: cloud.data.error || 'Waktu belum habis.',
+        connectionMode: 'cloud',
+        guestRefreshedProfile,
+      };
+    }
+    return {
+      ok: true,
+      connectionMode: 'cloud',
+      room: normalizeRoomRecord(cloud.data.room) ?? undefined,
+      guestRefreshedProfile,
+    };
+  }
+
+  const existing = loadLocalRooms().find((r) => r.roomCode === code);
+  if (!existing) {
+    return { ok: false, error: 'Room tidak ditemukan.', connectionMode: 'local' };
+  }
+  if (existing.status !== 'playing') {
+    return { ok: true, connectionMode: 'local', room: existing };
+  }
+
+  const prevMeta = normalizeRoomMeta(existing.meta);
+  const loserColor: PieceColor = existing.turn;
+  const winnerColor: PieceColor = loserColor === 'w' ? 'b' : 'w';
+  const finished: MultiplayerRoom = {
+    ...existing,
+    status: 'finished',
+    winner: winnerColor,
+    endReason: 'timeout',
+    updatedAt: new Date().toISOString(),
+    meta: {
+      ...prevMeta,
+      whiteTimeMs: loserColor === 'w' ? 0 : prevMeta.whiteTimeMs,
+      blackTimeMs: loserColor === 'b' ? 0 : prevMeta.blackTimeMs,
+      turnStartedAt: null,
+      drawOfferBy: null,
+    },
+  };
+  upsertLocalRoom(finished);
+  return { ok: true, connectionMode: 'local', room: finished };
+}
+
+function createLocalRematchRoom(existing: MultiplayerRoom): {
+  oldRoom: MultiplayerRoom;
+  rematchRoom: MultiplayerRoom;
+} {
+  const rooms = loadLocalRooms();
+  let newCode = generateRoomCode();
+  for (let i = 0; i < 6; i += 1) {
+    if (!rooms.some((r) => r.roomCode === newCode)) break;
+    newCode = generateRoomCode();
+  }
+
+  const nowMs = Date.now();
+  const now = new Date(nowMs).toISOString();
+  const prevMeta = normalizeRoomMeta(existing.meta);
+  const swappedHostColor: PieceColor = existing.hostColor === 'w' ? 'b' : 'w';
+
+  const rematchRoom: MultiplayerRoom = {
+    roomCode: newCode,
+    hostId: existing.hostId,
+    hostName: existing.hostName,
+    hostAvatar: existing.hostAvatar,
+    hostElo: existing.hostElo,
+    guestId: existing.guestId,
+    guestName: existing.guestName,
+    guestAvatar: existing.guestAvatar,
+    guestElo: existing.guestElo,
+    hostColor: swappedHostColor,
+    fen: INITIAL_CHESS_FEN,
+    pgn: '',
+    lastMove: null,
+    turn: 'w',
+    status: 'playing',
+    winner: null,
+    endReason: null,
+    moveCount: 0,
+    createdAt: now,
+    updatedAt: now,
+    isSimulated: existing.isSimulated,
+    meta: createDefaultRoomMeta(
+      prevMeta.timeControlSec,
+      prevMeta.timeControlSec > 0 ? nowMs : null
+    ),
+  };
+
+  const oldRoom: MultiplayerRoom = {
+    ...existing,
+    updatedAt: now,
+    meta: {
+      ...prevMeta,
+      rematchRequestedBy: null,
+      rematchRoomCode: newCode,
+    },
+  };
+
+  upsertLocalRoom(rematchRoom);
+  upsertLocalRoom(oldRoom);
+  return { oldRoom, rematchRoom };
+}
+
+export async function requestRematch(
+  roomCode: string,
+  senderId: string
+): Promise<RoomApiResult> {
+  const code = normalizeRoomCode(roomCode);
+  const { cloud, unauthorized, guestRefreshedProfile } = await runAuthenticatedRoomRequest({
+    action: 'request_rematch',
+    roomCode: code,
+  });
+
+  if (unauthorized) {
+    return {
+      ok: false,
+      unauthorized: true,
+      status: 401,
+      error: cloud.data?.error || 'Sesi login berakhir, silakan masuk kembali.',
+      connectionMode: 'cloud',
+      guestRefreshedProfile,
+    };
+  }
+
+  if (cloud.reachable && cloud.data) {
+    if (!cloud.data.ok) {
+      return {
+        ok: false,
+        status: cloud.status,
+        error: cloud.data.error || 'Gagal meminta rematch.',
+        connectionMode: 'cloud',
+        guestRefreshedProfile,
+      };
+    }
+    return {
+      ok: true,
+      connectionMode: 'cloud',
+      room: normalizeRoomRecord(cloud.data.room) ?? undefined,
+      rematchRoom: normalizeRoomRecord(cloud.data.rematchRoom) ?? undefined,
+      guestRefreshedProfile,
+    };
+  }
+
+  const existing = loadLocalRooms().find((r) => r.roomCode === code);
+  if (!existing || existing.status !== 'finished') {
+    return { ok: false, error: 'Room tidak ditemukan.', connectionMode: 'local' };
+  }
+
+  const prevMeta = normalizeRoomMeta(existing.meta);
+  if (prevMeta.rematchRoomCode) {
+    const found = loadLocalRooms().find((r) => r.roomCode === prevMeta.rematchRoomCode);
+    if (found) {
+      return { ok: true, connectionMode: 'local', room: existing, rematchRoom: found };
+    }
+  }
+
+  if (!prevMeta.rematchRequestedBy || prevMeta.rematchRequestedBy === senderId) {
+    const updated: MultiplayerRoom = {
+      ...existing,
+      updatedAt: new Date().toISOString(),
+      meta: { ...prevMeta, rematchRequestedBy: senderId },
+    };
+    upsertLocalRoom(updated);
+    return { ok: true, connectionMode: 'local', room: updated };
+  }
+
+  const { oldRoom, rematchRoom } = createLocalRematchRoom(existing);
+  return { ok: true, connectionMode: 'local', room: oldRoom, rematchRoom };
+}
+
+export async function sendEmote(
+  roomCode: string,
+  senderId: string,
+  content: string
+): Promise<RoomApiResult> {
+  if (!isValidEmoteContent(content)) {
+    return { ok: false, error: 'Emote tidak valid.', connectionMode: getConnectionMode() };
+  }
+  const code = normalizeRoomCode(roomCode);
+  const { cloud, unauthorized, guestRefreshedProfile } = await runAuthenticatedRoomRequest({
+    action: 'send_emote',
+    roomCode: code,
+    content,
+  });
+
+  if (unauthorized) {
+    return {
+      ok: false,
+      unauthorized: true,
+      status: 401,
+      error: cloud.data?.error || 'Sesi login berakhir, silakan masuk kembali.',
+      connectionMode: 'cloud',
+      guestRefreshedProfile,
+    };
+  }
+
+  if (cloud.reachable && cloud.data) {
+    if (!cloud.data.ok) {
+      return {
+        ok: false,
+        status: cloud.status,
+        error: cloud.data.error || 'Gagal mengirim emote.',
+        connectionMode: 'cloud',
+        guestRefreshedProfile,
+      };
+    }
+    return {
+      ok: true,
+      connectionMode: 'cloud',
+      room: normalizeRoomRecord(cloud.data.room) ?? undefined,
+      guestRefreshedProfile,
+    };
+  }
+
+  const existing = loadLocalRooms().find((r) => r.roomCode === code);
+  if (!existing) {
+    return { ok: false, error: 'Room tidak ditemukan.', connectionMode: 'local' };
+  }
+  const nowMs = Date.now();
+  const prevMeta = normalizeRoomMeta(existing.meta);
+  const updated: MultiplayerRoom = {
+    ...existing,
+    updatedAt: new Date(nowMs).toISOString(),
+    meta: {
+      ...prevMeta,
+      lastEmote: {
+        id: `${nowMs}_${Math.random().toString(36).slice(2, 8)}`,
+        senderId,
+        content,
+        ts: nowMs,
+      },
+    },
+  };
+  upsertLocalRoom(updated);
+  return { ok: true, connectionMode: 'local', room: updated };
+}
+
+export function simulateFriendAcceptRematch(roomCode: string): {
+  oldRoom: MultiplayerRoom;
+  rematchRoom: MultiplayerRoom;
+} | null {
+  const code = normalizeRoomCode(roomCode);
+  const existing = loadLocalRooms().find((r) => r.roomCode === code);
+  if (!existing || !existing.isSimulated || existing.status !== 'finished') return null;
+  const prevMeta = normalizeRoomMeta(existing.meta);
+  if (prevMeta.rematchRoomCode) {
+    const found = loadLocalRooms().find((r) => r.roomCode === prevMeta.rematchRoomCode);
+    if (found) return { oldRoom: existing, rematchRoom: found };
+  }
+  return createLocalRematchRoom(existing);
+}
+
+export function simulateFriendEmote(
+  roomCode: string,
+  content: string
+): MultiplayerRoom | null {
+  const code = normalizeRoomCode(roomCode);
+  const existing = loadLocalRooms().find((r) => r.roomCode === code);
+  if (!existing || !existing.isSimulated || !existing.guestId) return null;
+  if (!isValidEmoteContent(content)) return null;
+  const nowMs = Date.now();
+  const prevMeta = normalizeRoomMeta(existing.meta);
+  const updated: MultiplayerRoom = {
+    ...existing,
+    updatedAt: new Date(nowMs).toISOString(),
+    meta: {
+      ...prevMeta,
+      lastEmote: {
+        id: `${nowMs}_${Math.random().toString(36).slice(2, 8)}`,
+        senderId: existing.guestId,
+        content,
+        ts: nowMs,
+      },
+    },
+  };
+  return upsertLocalRoom(updated);
 }
 
 /**
@@ -561,6 +1015,7 @@ export function simulateFriendJoin(roomCode: string): MultiplayerRoom | null {
   if (!existing || existing.status !== 'waiting') return null;
 
   const friend = SIMULATED_FRIENDS[Math.floor(Math.random() * SIMULATED_FRIENDS.length)];
+  const existingMeta = normalizeRoomMeta(existing.meta);
   const updated: MultiplayerRoom = {
     ...existing,
     guestId: `simulated_friend_${code.toLowerCase()}`,
@@ -570,6 +1025,10 @@ export function simulateFriendJoin(roomCode: string): MultiplayerRoom | null {
     status: 'playing',
     isSimulated: true,
     updatedAt: new Date().toISOString(),
+    meta: {
+      ...existingMeta,
+      turnStartedAt: existingMeta.timeControlSec > 0 ? Date.now() : null,
+    },
   };
 
   return upsertLocalRoom(updated);
@@ -611,6 +1070,14 @@ export async function computeSimulatedFriendReply(
     }
   }
 
+  const nowMs = Date.now();
+  const prevMeta = normalizeRoomMeta(room.meta);
+  const movedColor: PieceColor = room.turn;
+  const elapsed =
+    prevMeta.timeControlSec > 0 && prevMeta.turnStartedAt !== null && prevMeta.turnStartedAt > 0
+      ? Math.max(0, nowMs - prevMeta.turnStartedAt)
+      : 0;
+
   const nextRoom: MultiplayerRoom = {
     ...room,
     fen: chess.fen(),
@@ -627,7 +1094,14 @@ export async function computeSimulatedFriendReply(
     winner,
     endReason,
     moveCount: room.moveCount + 1,
-    updatedAt: new Date().toISOString(),
+    updatedAt: new Date(nowMs).toISOString(),
+    meta: {
+      ...prevMeta,
+      whiteTimeMs: movedColor === 'w' ? Math.max(0, prevMeta.whiteTimeMs - elapsed) : prevMeta.whiteTimeMs,
+      blackTimeMs: movedColor === 'b' ? Math.max(0, prevMeta.blackTimeMs - elapsed) : prevMeta.blackTimeMs,
+      turnStartedAt: prevMeta.timeControlSec > 0 && !isOver ? nowMs : null,
+      drawOfferBy: null,
+    },
   };
 
   return upsertLocalRoom(nextRoom);

@@ -1,8 +1,10 @@
-import { ChevronRight, Globe, Palette, Star, Swords, Trophy, User, Users } from 'lucide-react';
+import { ChevronRight, Clock, Globe, Palette, Star, Swords, Trophy, User, Users } from 'lucide-react';
 import { formatShortElo } from '../game/accountLogic';
 import { useCustomization } from '../game/CustomizationContext';
+import { formatTimeControlLabel } from '../game/multiplayerLogic';
 import { useLanguage } from '../i18n/LanguageContext';
 import type { ConnectionMode, PlayerProfile } from '../types/account';
+import { TIME_CONTROL_OPTIONS, type TimeControlSec } from '../types/multiplayer';
 import { LanguageSwitcher } from './LanguageSwitcher';
 import { MarkOneSignatureBadge } from './MarkOneBrand';
 import { PlayerAvatar } from './PlayerAvatar';
@@ -15,6 +17,8 @@ interface MainMenuProps {
   maxStars: number;
   profile: PlayerProfile | null;
   connectionMode: ConnectionMode;
+  passPlayTimeControlSec: TimeControlSec;
+  onPassPlayTimeControlChange: (sec: TimeControlSec) => void;
   onOpenCampaign: () => void;
   onStartPassAndPlay: () => void;
   onOpenProfile: () => void;
@@ -32,6 +36,8 @@ export function MainMenu({
   maxStars,
   profile,
   connectionMode,
+  passPlayTimeControlSec,
+  onPassPlayTimeControlChange,
   onOpenCampaign,
   onStartPassAndPlay,
   onOpenProfile,
@@ -208,11 +214,19 @@ export function MainMenu({
               </div>
             </button>
 
-            <button
-              type="button"
+            <div
+              role="button"
+              tabIndex={0}
               onClick={onStartPassAndPlay}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  onStartPassAndPlay();
+                }
+              }}
               aria-label={t('menu.passPlayAria')}
-              className="group relative flex flex-col justify-between text-left p-5 rounded-3xl backdrop-blur-md bg-white/[0.06] hover:bg-white/[0.1] border border-white/12 hover:border-white/25 shadow-lg ios-glass-card transition-all duration-200 active:scale-[0.98] cursor-pointer"
+              data-testid="menu-passplay-card"
+              className="group relative flex flex-col justify-between text-left p-5 rounded-3xl backdrop-blur-md bg-white/[0.06] hover:bg-white/[0.1] border border-white/12 hover:border-white/25 shadow-lg ios-glass-card transition-all duration-200 active:scale-[0.99] cursor-pointer"
             >
               <div>
                 <div className="flex items-center justify-between gap-2">
@@ -232,15 +246,56 @@ export function MainMenu({
                 </p>
               </div>
 
-              <div className="mt-5 flex items-center gap-2">
-                <span className="inline-flex items-center rounded-full bg-white/10 border border-white/10 px-3 py-1 text-xs font-medium text-slate-200">
-                  {t('menu.twoLocalPlayers')}
-                </span>
-                <span className="inline-flex items-center rounded-full bg-white/[0.06] border border-white/10 px-3 py-1 text-xs font-medium text-slate-300/80">
-                  {t('menu.offline')}
-                </span>
+              <div className="mt-4 space-y-2.5">
+                <div
+                  role="group"
+                  aria-label={t('timer.label')}
+                  data-testid="passplay-timer-selector"
+                  onClick={(e) => e.stopPropagation()}
+                  onKeyDown={(e) => e.stopPropagation()}
+                  className="flex items-center gap-1 p-1 rounded-full bg-black/25 border border-white/10"
+                >
+                  <Clock className="w-3.5 h-3.5 text-sky-300/90 ml-1.5 mr-0.5 shrink-0" />
+                  <div className="grid grid-cols-5 gap-0.5 flex-1">
+                    {TIME_CONTROL_OPTIONS.map((sec) => {
+                      const label = formatTimeControlLabel(sec);
+                      const selected = passPlayTimeControlSec === sec;
+                      return (
+                        <button
+                          key={sec}
+                          type="button"
+                          aria-pressed={selected}
+                          aria-label={t('timer.ariaSelect', {
+                            label: sec === 0 ? t('timer.noTimer') : label,
+                          })}
+                          data-testid={`passplay-timer-opt-${sec}`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onPassPlayTimeControlChange(sec);
+                          }}
+                          className={`py-1 rounded-full font-mono text-[11px] font-bold tabular-nums transition-all duration-150 active:scale-[0.95] cursor-pointer ${
+                            selected
+                              ? 'bg-amber-400 text-slate-950 shadow-sm'
+                              : 'text-slate-200/85 hover:bg-white/10'
+                          }`}
+                        >
+                          {label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <span className="inline-flex items-center rounded-full bg-white/10 border border-white/10 px-3 py-1 text-xs font-medium text-slate-200">
+                    {t('menu.twoLocalPlayers')}
+                  </span>
+                  <span className="inline-flex items-center rounded-full bg-white/[0.06] border border-white/10 px-3 py-1 text-xs font-medium text-slate-300/80">
+                    {t('menu.offline')}
+                  </span>
+                </div>
               </div>
-            </button>
+            </div>
           </div>
 
           {/* Secondary Modes */}

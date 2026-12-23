@@ -1,10 +1,175 @@
 import { isValidAvatarId } from './avatars';
 import type { AvatarId } from '../types/account';
 import type { ColorPreference, PieceColor, PromotionPiece } from '../types/chess';
-import type { MultiplayerRoom, RoomLastMove, RoomStatus } from '../types/multiplayer';
+import type {
+  MultiplayerRoom,
+  RoomEmote,
+  RoomLastMove,
+  RoomMeta,
+  RoomStatus,
+  TimeControlSec,
+} from '../types/multiplayer';
 
 const ROOM_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 export const INITIAL_CHESS_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
+
+export const ALLOWED_TIME_CONTROLS = new Set<number>([0, 60, 180, 300, 600]);
+export const DEFAULT_TIME_CONTROL_SEC: TimeControlSec = 300;
+export const EMOTE_COOLDOWN_MS = 2500;
+export const EMOTE_DISPLAY_MS = 3000;
+export const LOW_TIME_WARNING_MS = 15_000;
+
+export const QUICK_EMOTE_OPTIONS = [
+  { key: 'laugh', label: '😂', text: '😂' },
+  { key: 'fire', label: '🔥', text: '🔥' },
+  { key: 'shock', label: '😱', text: '😱' },
+  { key: 'clap', label: '👏', text: '👏' },
+  { key: 'gg', label: 'GG!', text: 'GG!' },
+  { key: 'oops', label: 'Waduh!', text: 'Waduh!' },
+] as const;
+
+export const ALLOWED_EMOTE_CONTENTS = new Set<string>([
+  '😂',
+  '🔥',
+  '😱',
+  '👏',
+  'GG!',
+  'Waduh!',
+  'Oops!',
+]);
+
+export function normalizeTimeControlSec(
+  raw: unknown,
+  fallback: TimeControlSec = DEFAULT_TIME_CONTROL_SEC
+): TimeControlSec {
+  const num = Number(raw);
+  if (Number.isFinite(num) && ALLOWED_TIME_CONTROLS.has(num)) {
+    return num as TimeControlSec;
+  }
+  return fallback;
+}
+
+export function createDefaultRoomMeta(
+  timeControlSec: TimeControlSec = DEFAULT_TIME_CONTROL_SEC,
+  turnStartedAt: number | null = null
+): RoomMeta {
+  const safeSec = normalizeTimeControlSec(timeControlSec, DEFAULT_TIME_CONTROL_SEC);
+  const initialMs = safeSec * 1000;
+  return {
+    timeControlSec: safeSec,
+    whiteTimeMs: initialMs,
+    blackTimeMs: initialMs,
+    turnStartedAt: safeSec > 0 ? turnStartedAt : null,
+    drawOfferBy: null,
+    rematchRequestedBy: null,
+    rematchRoomCode: null,
+    lastEmote: null,
+  };
+}
+
+export function createLegacyRoomMeta(): RoomMeta {
+  return createDefaultRoomMeta(0, null);
+}
+
+export function normalizeRoomEmote(raw: unknown): RoomEmote | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const r = raw as Record<string, unknown>;
+  if (typeof r.id !== 'string' || !r.id) return null;
+  if (typeof r.senderId !== 'string' || !r.senderId) return null;
+  if (typeof r.content !== 'string' || !ALLOWED_EMOTE_CONTENTS.has(r.content)) return null;
+  const ts = Number(r.ts);
+  if (!Number.isFinite(ts) || ts <= 0) return null;
+  return {
+    id: r.id.slice(0, 64),
+    senderId: r.senderId.slice(0, 128),
+    content: r.content,
+    ts: Math.floor(ts),
+  };
+}
+
+export function normalizeRoomMeta(raw: unknown): RoomMeta {
+  if (!raw || typeof raw !== 'object') {
+    return createLegacyRoomMeta();
+  }
+  const r = raw as Record<string, unknown>;
+  const timeControlSec = normalizeTimeControlSec(r.timeControlSec, 0);
+  const fallbackMs = timeControlSec * 1000;
+  const whiteRaw = Number(r.whiteTimeMs);
+  const blackRaw = Number(r.blackTimeMs);
+  const turnStartRaw = r.turnStartedAt === null || r.turnStartedAt === undefined ? null : Number(r.turnStartedAt);
+  const rematchCodeRaw = typeof r.rematchRoomCode === 'string' ? normalizeRoomCode(r.rematchRoomCode) : '';
+
+  return {
+    timeControlSec,
+    whiteTimeMs:
+      timeControlSec > 0 && Number.isFinite(whiteRaw) ? Math.max(0, Math.floor(whiteRaw)) : fallbackMs,
+    blackTimeMs:
+      timeControlSec > 0 && Number.isFinite(blackRaw) ? Math.max(0, Math.floor(blackRaw)) : fallbackMs,
+    turnStartedAt:
+      timeControlSec > 0 && turnStartRaw !== null && Number.isFinite(turnStartRaw) && turnStartRaw > 0
+        ? Math.floor(turnStartRaw)
+        : null,
+    drawOfferBy: typeof r.drawOfferBy === 'string' && r.drawOfferBy ? r.drawOfferBy : null,
+    rematchRequestedBy:
+      typeof r.rematchRequestedBy === 'string' && r.rematchRequestedBy ? r.rematchRequestedBy : null,
+    rematchRoomCode: isValidRoomCode(rematchCodeRaw) ? rematchCodeRaw : null,
+    lastEmote: normalizeRoomEmote(r.lastEmote),
+  };
+}
+
+export function formatTimeControlLabel(sec: TimeControlSec): string {
+  if (sec <= 0) return '∞';
+  return `${Math.round(sec / 60)}m`;
+}
+
+export function formatClockMs(ms: number): string {
+  if (!Number.isFinite(ms) || ms <= 0) return '00:00';
+  const totalSeconds = Math.ceil(ms / 1000);
+  const minutes = Math.floor(totalSeconds / 60);
+  const seconds = totalSeconds % 60;
+  return `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
+}
+
+export function computeRemainingClocks(
+  meta: RoomMeta | null | undefined,
+  turn: PieceColor,
+  isPlaying: boolean,
+  nowMs: number
+): { whiteMs: number; blackMs: number; timedOutColor: PieceColor | null } | null {
+  if (!meta || meta.timeControlSec <= 0) return null;
+  let whiteMs = Math.max(0, meta.whiteTimeMs);
+  let blackMs = Math.max(0, meta.blackTimeMs);
+
+  if (isPlaying && meta.turnStartedAt !== null && meta.turnStartedAt > 0) {
+    const elapsed = Math.max(0, nowMs - meta.turnStartedAt);
+    if (turn === 'w') {
+      whiteMs = Math.max(0, whiteMs - elapsed);
+    } else {
+      blackMs = Math.max(0, blackMs - elapsed);
+    }
+  }
+
+  let timedOutColor: PieceColor | null = null;
+  if (isPlaying) {
+    if (turn === 'w' && whiteMs <= 0) timedOutColor = 'w';
+    else if (turn === 'b' && blackMs <= 0) timedOutColor = 'b';
+  }
+
+  return { whiteMs, blackMs, timedOutColor };
+}
+
+export function isValidEmoteContent(raw: unknown): raw is string {
+  return typeof raw === 'string' && ALLOWED_EMOTE_CONTENTS.has(raw);
+}
+
+export function canSendEmote(
+  lastSentAtMs: number | null,
+  nowMs: number,
+  cooldownMs: number = EMOTE_COOLDOWN_MS
+): boolean {
+  if (lastSentAtMs === null || lastSentAtMs <= 0) return true;
+  return nowMs - lastSentAtMs >= cooldownMs;
+}
 
 export function generateRoomCode(length = 6): string {
   const bytes = new Uint8Array(length);
@@ -256,5 +421,6 @@ export function normalizeRoomRecord(raw: unknown): MultiplayerRoom | null {
         ? String(r.updatedAt ?? r.updated_at)
         : now,
     isSimulated: Boolean(r.isSimulated),
+    meta: normalizeRoomMeta(r.meta),
   };
 }

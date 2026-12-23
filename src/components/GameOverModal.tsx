@@ -1,4 +1,4 @@
-import { ArrowRight, Crown, Handshake, Home, RotateCcw, Star, TrendingUp, Undo2 } from 'lucide-react';
+import { ArrowRight, Crown, Handshake, Home, Loader2, RotateCcw, Star, TrendingUp, Undo2 } from 'lucide-react';
 import { getNextStageId } from '../game/campaignConfig';
 import { useLanguage } from '../i18n/LanguageContext';
 import { getOutcomeTranslation } from '../i18n/i18nLogic';
@@ -7,6 +7,9 @@ import { MarkOneWatermark } from './MarkOneBrand';
 
 interface GameOverModalProps {
   snapshot: GameEndSnapshot;
+  rematchState?: 'idle' | 'requested_by_me' | 'requested_by_opponent';
+  rematchLoading?: boolean;
+  onRequestRematch?: () => void;
   onPlayAgain: () => void;
   onNextStage?: (nextStageId: number) => void;
   onBackToMenu: () => void;
@@ -16,6 +19,9 @@ interface GameOverModalProps {
 
 export function GameOverModal({
   snapshot,
+  rematchState = 'idle',
+  rematchLoading = false,
+  onRequestRematch,
   onPlayAgain,
   onNextStage,
   onBackToMenu,
@@ -88,12 +94,12 @@ export function GameOverModal({
       <div className="w-full max-w-sm rounded-3xl backdrop-blur-xl bg-[#162034]/88 border border-white/18 p-6 shadow-[0_32px_72px_-16px_rgba(0,0,0,0.8),inset_0_1px_0_rgba(255,255,255,0.22)] text-center animate-modal-pop">
         <div
           className={`mx-auto flex items-center justify-center w-16 h-16 rounded-2xl mb-4 border shadow-inner ${
-            playerWonCampaign || isCheckmate
+            playerWonCampaign || playerWonOnline || isCheckmate
               ? 'bg-gradient-to-br from-amber-400/28 to-amber-500/10 border-amber-300/40 text-amber-300'
               : 'bg-white/10 border-white/20 text-slate-200'
           }`}
         >
-          {playerWonCampaign || isCheckmate ? (
+          {playerWonCampaign || playerWonOnline || isCheckmate ? (
             <Crown className="w-8 h-8" />
           ) : (
             <Handshake className="w-8 h-8" />
@@ -186,35 +192,83 @@ export function GameOverModal({
             </button>
           )}
 
-          <button
-            type="button"
-            data-start="true"
-            onClick={onPlayAgain}
-            className={`flex items-center justify-center gap-2 w-full py-3 px-5 rounded-full font-bold text-sm transition-all duration-200 active:scale-[0.98] cursor-pointer ${
-              playerWonCampaign && nextStageId !== null
-                ? 'bg-white/12 text-white border border-white/15 hover:bg-white/18'
-                : 'bg-gradient-to-b from-amber-300 to-amber-400 text-slate-950 hover:from-amber-200 hover:to-amber-300 shadow-[0_10px_28px_-8px_rgba(245,185,66,0.55),inset_0_1px_0_rgba(255,255,255,0.6)]'
-            }`}
-          >
-            <RotateCcw className="w-4 h-4" />
-            <span>{isOnline ? t('gameover.playAgainOnline') : t('gameover.playAgain')}</span>
-          </button>
+          {isOnline && onRequestRematch ? (
+            <>
+              {rematchState === 'requested_by_opponent' && (
+                <div
+                  role="status"
+                  data-testid="rematch-opponent-banner"
+                  className="rounded-2xl bg-amber-400/16 border border-amber-300/45 px-3.5 py-2 text-xs font-bold text-amber-200 animate-pulse"
+                >
+                  {t('rematch.opponentBanner')}
+                </div>
+              )}
 
-          {isOnline ? (
-            <button
-              type="button"
-              onClick={onBackToLobby ?? onBackToMenu}
-              className="flex items-center justify-center gap-1.5 w-full py-2.5 px-3 rounded-full font-medium text-xs bg-white/[0.08] border border-white/10 text-slate-200 hover:bg-white/14 transition-all duration-200 active:scale-[0.98] cursor-pointer"
-            >
-              <Home className="w-3.5 h-3.5" />
-              <span>{t('gameover.backToLobby')}</span>
-            </button>
+              <button
+                type="button"
+                data-testid="rematch-btn"
+                disabled={rematchLoading || rematchState === 'requested_by_me'}
+                onClick={onRequestRematch}
+                className={`flex items-center justify-center gap-2 w-full py-3 px-5 rounded-full font-bold text-sm transition-all duration-200 active:scale-[0.98] disabled:opacity-75 disabled:cursor-not-allowed cursor-pointer ${
+                  rematchState === 'requested_by_opponent'
+                    ? 'bg-gradient-to-b from-amber-200 to-amber-400 text-slate-950 shadow-[0_0_26px_rgba(245,185,66,0.75)] ring-2 ring-amber-200/80'
+                    : 'bg-gradient-to-b from-amber-300 to-amber-400 text-slate-950 hover:from-amber-200 hover:to-amber-300 shadow-[0_10px_28px_-8px_rgba(245,185,66,0.55),inset_0_1px_0_rgba(255,255,255,0.6)]'
+                }`}
+              >
+                {rematchLoading || rematchState === 'requested_by_me' ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <RotateCcw className="w-4 h-4" />
+                )}
+                <span>
+                  {rematchState === 'requested_by_me'
+                    ? t('rematch.waitingBtn')
+                    : rematchState === 'requested_by_opponent'
+                      ? t('rematch.acceptBtn')
+                      : t('rematch.btn')}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={onBackToLobby ?? onBackToMenu}
+                className="flex items-center justify-center gap-1.5 w-full py-2.5 px-3 rounded-full font-medium text-xs bg-white/[0.08] border border-white/10 text-slate-200 hover:bg-white/14 transition-all duration-200 active:scale-[0.98] cursor-pointer"
+              >
+                <Home className="w-3.5 h-3.5" />
+                <span>{t('gameover.backToLobby')}</span>
+              </button>
+            </>
           ) : (
+            <>
+              <button
+                type="button"
+                data-start="true"
+                onClick={onPlayAgain}
+                className={`flex items-center justify-center gap-2 w-full py-3 px-5 rounded-full font-bold text-sm transition-all duration-200 active:scale-[0.98] cursor-pointer ${
+                  playerWonCampaign && nextStageId !== null
+                    ? 'bg-white/12 text-white border border-white/15 hover:bg-white/18'
+                    : 'bg-gradient-to-b from-amber-300 to-amber-400 text-slate-950 hover:from-amber-200 hover:to-amber-300 shadow-[0_10px_28px_-8px_rgba(245,185,66,0.55),inset_0_1px_0_rgba(255,255,255,0.6)]'
+                }`}
+              >
+                <RotateCcw className="w-4 h-4" />
+                <span>{isOnline ? t('gameover.playAgainOnline') : t('gameover.playAgain')}</span>
+              </button>
+
+              {isOnline ? (
+                <button
+                  type="button"
+                  onClick={onBackToLobby ?? onBackToMenu}
+                  className="flex items-center justify-center gap-1.5 w-full py-2.5 px-3 rounded-full font-medium text-xs bg-white/[0.08] border border-white/10 text-slate-200 hover:bg-white/14 transition-all duration-200 active:scale-[0.98] cursor-pointer"
+                >
+                  <Home className="w-3.5 h-3.5" />
+                  <span>{t('gameover.backToLobby')}</span>
+                </button>
+              ) : (
             <div className="grid grid-cols-2 gap-2">
               <button
                 type="button"
                 onClick={onUndo}
-                disabled={isResign}
+                disabled={isResign || snapshot.outcome === 'timeout'}
                 className="flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-full font-medium text-xs bg-white/[0.08] border border-white/10 text-slate-200 hover:bg-white/14 disabled:opacity-35 disabled:cursor-not-allowed transition-all duration-200 active:scale-[0.98] cursor-pointer"
               >
                 <Undo2 className="w-3.5 h-3.5" />
@@ -229,6 +283,8 @@ export function GameOverModal({
                 <span>{t('gameover.backToMenu')}</span>
               </button>
             </div>
+              )}
+            </>
           )}
         </div>
 

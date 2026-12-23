@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react';
 import {
   Flag,
   FlipVertical2,
+  Handshake,
   Loader2,
   RotateCcw,
   Undo2,
@@ -30,6 +31,8 @@ interface MoveHistoryPanelProps {
   onUndo: () => void;
   onReset: () => void;
   onResign: () => void;
+  onOfferDraw?: () => void;
+  drawOfferPendingByMe?: boolean;
   onToggleSound: () => void;
 }
 
@@ -51,6 +54,8 @@ export function MoveHistoryPanel({
   onUndo,
   onReset,
   onResign,
+  onOfferDraw,
+  drawOfferPendingByMe = false,
   onToggleSound,
 }: MoveHistoryPanelProps) {
   const { lang, t } = useLanguage();
@@ -240,15 +245,36 @@ export function MoveHistoryPanel({
         </div>
 
         {(mode === 'ai' || mode === 'online') && !isGameOver && (
-          <button
-            type="button"
-            onClick={onResign}
-            aria-label={t('arena.resignAria')}
-            className="mt-2.5 w-full flex items-center justify-center gap-2 py-2.5 px-3 rounded-full text-xs font-semibold text-rose-200 bg-rose-500/16 hover:bg-rose-500/24 border border-rose-400/30 transition-all duration-200 active:scale-[0.98] cursor-pointer"
-          >
-            <Flag className="w-3.5 h-3.5 shrink-0" />
-            <span>{t('arena.resignFull')}</span>
-          </button>
+          <div className={`mt-2.5 grid gap-2 ${mode === 'online' ? 'grid-cols-2' : 'grid-cols-1'}`}>
+            {mode === 'online' && onOfferDraw && (
+              <button
+                type="button"
+                onClick={onOfferDraw}
+                disabled={drawOfferPendingByMe}
+                aria-label={t('draw.offerAria')}
+                data-testid="offer-draw-btn-desktop"
+                className="flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-full text-xs font-semibold text-amber-200 bg-amber-400/14 hover:bg-amber-400/22 border border-amber-300/35 disabled:opacity-60 disabled:cursor-not-allowed transition-all duration-200 active:scale-[0.98] cursor-pointer whitespace-nowrap"
+              >
+                <Handshake className="w-3.5 h-3.5 shrink-0" />
+                <span>{drawOfferPendingByMe ? t('draw.waitingShort') : t('draw.offerBtn')}</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={onResign}
+              aria-label={t('arena.resignAria')}
+              className="w-full flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-full text-xs font-semibold text-rose-200 bg-rose-500/16 hover:bg-rose-500/24 border border-rose-400/30 transition-all duration-200 active:scale-[0.98] cursor-pointer whitespace-nowrap"
+            >
+              <Flag className="w-3.5 h-3.5 shrink-0" />
+              <span>{mode === 'online' ? t('arena.resignShort') : t('arena.resignFull')}</span>
+            </button>
+          </div>
+        )}
+        {mode === 'online' && !isGameOver && drawOfferPendingByMe && (
+          <p className="mt-1.5 text-center text-[11px] font-medium text-amber-200/85">
+            {t('draw.waitingResponse')}
+          </p>
         )}
 
         <p className="mt-3 text-center text-[11px] text-slate-400">
