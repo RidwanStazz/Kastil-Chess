@@ -63,6 +63,7 @@ import {
   resetCloudCooldown,
   updatePlayerProfile,
   upgradeGuestAccount,
+  verifyCloudSession,
 } from './services/accountService';
 import {
   computeSimulatedFriendReply,
@@ -148,6 +149,10 @@ export default function App() {
   });
   const [leaderboard, setLeaderboard] = useState<LeaderboardEntry[]>([]);
   const [leaderboardLoading, setLeaderboardLoading] = useState(false);
+  const [sessionToast, setSessionToast] = useState<string | null>(null);
+  const sessionToastTimerRef = useRef<number | null>(null);
+  const lastSessionVerifyAtRef = useRef(0);
+  const sessionVerifiedOnceRef = useRef(false);
 
   const handleSplashDone = useCallback(() => {
     try {
@@ -208,15 +213,102 @@ export default function App() {
     }
   }, []);
 
+  const showSessionExpiredToast = useCallback(
+    (customMessage?: string) => {
+      const msg = customMessage || t('auth.sessionExpiredToast');
+      setSessionToast(msg);
+      if (sessionToastTimerRef.current !== null) {
+        window.clearTimeout(sessionToastTimerRef.current);
+      }
+      sessionToastTimerRef.current = window.setTimeout(() => {
+        sessionToastTimerRef.current = null;
+        setSessionToast(null);
+      }, 4500);
+    },
+    [t]
+  );
+
   useEffect(() => {
-    let active = true;
-    void probeCloudConnection().then((mode) => {
-      if (active) setConnectionMode(mode);
-    });
     return () => {
-      active = false;
+      if (sessionToastTimerRef.current !== null) {
+        window.clearTimeout(sessionToastTimerRef.current);
+      }
     };
   }, []);
+
+  const handleUnauthorizedSession = useCallback(
+    (opts?: { openLogin?: boolean; setMpErr?: boolean }) => {
+      profileRef.current = null;
+      setProfile(null);
+      if (waitingRoomRef.current) {
+        waitingRoomRef.current = null;
+        setWaitingRoom(null);
+      }
+      const msg = t('auth.sessionExpiredToast');
+      if (opts?.setMpErr) {
+        setMpError(msg);
+      }
+      showSessionExpiredToast(msg);
+      if (opts?.openLogin) {
+        setAuthModalMode('login');
+      }
+    },
+    [showSessionExpiredToast, t]
+  );
+
+  const syncRefreshedGuestProfile = useCallback((refreshed?: PlayerProfile) => {
+    if (!refreshed) return;
+    profileRef.current = refreshed;
+    setProfile(refreshed);
+  }, []);
+
+  const runSessionVerification = useCallback(async () => {
+    lastSessionVerifyAtRef.current = Date.now();
+    const res = await verifyCloudSession();
+    if (res.status === 'none') {
+      const mode = await probeCloudConnection();
+      setConnectionMode(mode);
+      sessionVerifiedOnceRef.current = true;
+      return;
+    }
+    setConnectionMode(res.connectionMode);
+    sessionVerifiedOnceRef.current = true;
+
+    if (res.status === 'valid' || res.status === 'guest_refreshed') {
+      if (res.profile) {
+        profileRef.current = res.profile;
+        setProfile(res.profile);
+      }
+      if (res.campaignProgress) {
+        progressRef.current = res.campaignProgress;
+        setProgress(res.campaignProgress);
+      }
+      return;
+    }
+
+    if (res.status === 'expired') {
+      handleUnauthorizedSession({ openLogin: false, setMpErr: false });
+    }
+    // 'offline': intentionally keep local profile so Campaign VS AI remains playable offline
+  }, [handleUnauthorizedSession]);
+
+  useEffect(() => {
+    void runSessionVerification();
+  }, [runSessionVerification]);
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const onVisibilityChange = () => {
+      if (document.visibilityState !== 'visible') return;
+      const elapsed = Date.now() - lastSessionVerifyAtRef.current;
+      if (sessionVerifiedOnceRef.current && elapsed < 15_000) return;
+      void runSessionVerification();
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
+  }, [runSessionVerification]);
 
   const handleCampaignMatchEnd = useCallback(
     (params: {
@@ -327,6 +419,11 @@ export default function App() {
         endReason,
       }).then((res) => {
         setConnectionMode(res.connectionMode);
+        syncRefreshedGuestProfile(res.guestRefreshedProfile);
+        if (res.unauthorized) {
+          handleUnauthorizedSession({ openLogin: true, setMpErr: true });
+          return;
+        }
         if (!res.ok) {
           setMpError(res.error ?? t('err.syncMove'));
           return;
@@ -342,7 +439,7 @@ export default function App() {
         }
       });
     },
-    [scheduleSimulatedReply, t]
+    [handleUnauthorizedSession, scheduleSimulatedReply, syncRefreshedGuestProfile, t]
   );
 
   const handleOnlineMatchEnd = useCallback(
@@ -369,6 +466,11 @@ export default function App() {
       if (isLocalResign) {
         void resignOrCancelRoom(currentRoom.roomCode, 'resign', myColor).then((res) => {
           setConnectionMode(res.connectionMode);
+          syncRefreshedGuestProfile(res.guestRefreshedProfile);
+          if (res.unauthorized) {
+            handleUnauthorizedSession({ openLogin: true, setMpErr: true });
+            return;
+          }
           if (res.room) {
             activeRoomRef.current = res.room;
             setActiveRoom(res.room);
@@ -419,7 +521,7 @@ export default function App() {
 
       return { eloDelta, newElo, roomCode: currentRoom.roomCode };
     },
-    [clearSimReplyTimer, refreshLeaderboard]
+    [clearSimReplyTimer, handleUnauthorizedSession, refreshLeaderboard, syncRefreshedGuestProfile]
   );
 
   const game = useChessGame({
@@ -671,6 +773,11 @@ export default function App() {
         }
         const res = await createRoom(activeProf, colorPref);
         setConnectionMode(res.connectionMode);
+        syncRefreshedGuestProfile(res.guestRefreshedProfile);
+        if (res.unauthorized) {
+          handleUnauthorizedSession({ openLogin: true, setMpErr: true });
+          return;
+        }
         if (!res.ok || !res.room) {
           setMpError(res.error ?? t('err.createRoom'));
           return;
@@ -682,7 +789,7 @@ export default function App() {
         setMpActionLoading(false);
       }
     },
-    [ensureActiveProfile, refreshOpenRooms, t]
+    [ensureActiveProfile, handleUnauthorizedSession, refreshOpenRooms, syncRefreshedGuestProfile, t]
   );
 
   const handleJoinRoom = useCallback(
@@ -698,6 +805,11 @@ export default function App() {
         }
         const res = await joinRoom(activeProf, code);
         setConnectionMode(res.connectionMode);
+        syncRefreshedGuestProfile(res.guestRefreshedProfile);
+        if (res.unauthorized) {
+          handleUnauthorizedSession({ openLogin: true, setMpErr: true });
+          return;
+        }
         if (!res.ok || !res.room) {
           setMpError(res.error ?? t('err.joinRoom'));
           return;
@@ -712,7 +824,7 @@ export default function App() {
         setMpActionLoading(false);
       }
     },
-    [ensureActiveProfile, startOnlineSession, t]
+    [ensureActiveProfile, handleUnauthorizedSession, startOnlineSession, syncRefreshedGuestProfile, t]
   );
 
   // Auto-join when app is opened via deep link ?room=XXXXXX
@@ -749,6 +861,11 @@ export default function App() {
         }
         const res = await joinRoom(activeProf, inviteCode);
         setConnectionMode(res.connectionMode);
+        syncRefreshedGuestProfile(res.guestRefreshedProfile);
+        if (res.unauthorized) {
+          handleUnauthorizedSession({ openLogin: true, setMpErr: true });
+          return;
+        }
         if (!res.ok || !res.room) {
           setMpError(
             res.error ?? t('mp.inviteInvalidOrExpired', { code: inviteCode })
@@ -767,7 +884,7 @@ export default function App() {
         setMpActionLoading(false);
       }
     })();
-  }, [ensureActiveProfile, refreshOpenRooms, startOnlineSession, t]);
+  }, [ensureActiveProfile, handleUnauthorizedSession, refreshOpenRooms, startOnlineSession, syncRefreshedGuestProfile, t]);
 
   const handleCancelRoom = useCallback(async () => {
     const current = waitingRoomRef.current;
@@ -777,13 +894,18 @@ export default function App() {
     try {
       const res = await resignOrCancelRoom(current.roomCode, 'cancel');
       setConnectionMode(res.connectionMode);
+      syncRefreshedGuestProfile(res.guestRefreshedProfile);
+      if (res.unauthorized) {
+        handleUnauthorizedSession({ openLogin: true, setMpErr: true });
+        return;
+      }
       waitingRoomRef.current = null;
       setWaitingRoom(null);
       void refreshOpenRooms();
     } finally {
       setMpActionLoading(false);
     }
-  }, [refreshOpenRooms]);
+  }, [handleUnauthorizedSession, refreshOpenRooms, syncRefreshedGuestProfile]);
 
   const handleSimulateFriendJoin = useCallback(() => {
     const current = waitingRoomRef.current;
@@ -918,13 +1040,17 @@ export default function App() {
       if (!current) return t('err.needLogin');
       const res = await updatePlayerProfile(current, patch);
       setConnectionMode(res.connectionMode);
+      if (res.unauthorized) {
+        handleUnauthorizedSession({ openLogin: true, setMpErr: false });
+        return t('auth.sessionExpiredToast');
+      }
       if (!res.ok || !res.profile) return res.error ?? t('err.updateProfile');
       profileRef.current = res.profile;
       setProfile(res.profile);
       void refreshLeaderboard(res.profile);
       return null;
     },
-    [refreshLeaderboard, t]
+    [handleUnauthorizedSession, refreshLeaderboard, t]
   );
 
   const handleLogout = useCallback(() => {
@@ -960,6 +1086,18 @@ export default function App() {
 
   const splashNode = showSplash ? <StudioSplash onDone={handleSplashDone} /> : null;
 
+  const sessionToastNode = sessionToast ? (
+    <div
+      role="status"
+      aria-live="polite"
+      data-testid="session-expired-toast"
+      onClick={() => setSessionToast(null)}
+      className="fixed top-[72px] left-1/2 -translate-x-1/2 z-[70] w-[calc(100%-2rem)] max-w-md cursor-pointer rounded-2xl backdrop-blur-xl bg-amber-500/20 border border-amber-300/40 px-4 py-3 text-center text-xs sm:text-sm font-semibold text-amber-100 shadow-[0_12px_36px_rgba(0,0,0,0.45)] animate-modal-pop"
+    >
+      {sessionToast}
+    </div>
+  ) : null;
+
   if (screen === 'menu') {
     return (
       <>
@@ -980,6 +1118,7 @@ export default function App() {
         {authModalNode}
         {serverUrlModalNode}
         {aboutMarkOneNode}
+        {sessionToastNode}
         {splashNode}
       </>
     );
@@ -1009,6 +1148,7 @@ export default function App() {
         {authModalNode}
         {serverUrlModalNode}
         {aboutMarkOneNode}
+        {sessionToastNode}
         {splashNode}
       </>
     );
@@ -1037,6 +1177,7 @@ export default function App() {
         {authModalNode}
         {serverUrlModalNode}
         {aboutMarkOneNode}
+        {sessionToastNode}
         {splashNode}
       </>
     );
@@ -1053,6 +1194,7 @@ export default function App() {
         />
         {authModalNode}
         {serverUrlModalNode}
+        {sessionToastNode}
       </>
     );
   }
@@ -1442,7 +1584,9 @@ export default function App() {
         />
       )}
 
+      {authModalNode}
       {serverUrlModalNode}
+      {sessionToastNode}
     </div>
   );
 }

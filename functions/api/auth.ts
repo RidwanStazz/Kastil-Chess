@@ -1,4 +1,9 @@
 import {
+  authenticateRequest,
+  createUserSession,
+  revokeSessionToken,
+} from './_auth';
+import {
   extractBearerToken,
   generateAuthToken,
   hashPassword,
@@ -155,6 +160,8 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
       .bind(id, username, displayName, passwordHash, avatarId, authToken, now, now)
       .run();
 
+    await createUserSession(env.DB, id, authToken, now);
+
     const initialCampaign = parseCampaignRow(null);
     await env.DB.prepare(
       `INSERT INTO campaign_progress (user_id, unlocked_stage, stage_stars, updated_at)
@@ -205,8 +212,9 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     }
 
     const newToken = generateAuthToken();
-    await env.DB.prepare('UPDATE users SET auth_token = ?1, updated_at = ?2 WHERE id = ?3')
-      .bind(newToken, now, user.id)
+    await createUserSession(env.DB, user.id, newToken, now);
+    await env.DB.prepare('UPDATE users SET updated_at = ?1 WHERE id = ?2')
+      .bind(now, user.id)
       .run();
 
     const progressRow = await env.DB.prepare(
@@ -243,6 +251,8 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
       .bind(id, username, displayName, passwordHash, avatarId, authToken, now, now)
       .run();
 
+    await createUserSession(env.DB, id, authToken, now);
+
     const initialCampaign = parseCampaignRow(null);
     await env.DB.prepare(
       `INSERT INTO campaign_progress (user_id, unlocked_stage, stage_stars, updated_at)
@@ -270,21 +280,12 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   }
 
   if (action === 'upgrade') {
-    const token = extractBearerToken(request);
-    if (!token) {
-      return jsonResponse({ ok: false, error: 'Sesi tidak ditemukan. Silakan masuk ulang.' }, 401);
-    }
-
-    const guestUser = await env.DB.prepare(
-      `SELECT id, username, display_name, is_guest, avatar_id, elo, wins, losses, draws, created_at, updated_at
-       FROM users WHERE auth_token = ?1`
-    )
-      .bind(token)
-      .first<UserRow>();
-
-    if (!guestUser) {
+    const session = await authenticateRequest(request, env);
+    if (!session) {
       return jsonResponse({ ok: false, error: 'Token sesi tidak valid.' }, 401);
     }
+
+    const guestUser = session.user;
     if (guestUser.is_guest !== 1) {
       return jsonResponse({ ok: false, error: 'Akun ini sudah berstatus permanen.' }, 400);
     }
@@ -320,11 +321,14 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
 
     await env.DB.prepare(
       `UPDATE users
-       SET username = ?1, display_name = ?2, password_hash = ?3, is_guest = 0, auth_token = ?4, updated_at = ?5
-       WHERE id = ?6`
+       SET username = ?1, display_name = ?2, password_hash = ?3, is_guest = 0, updated_at = ?4
+       WHERE id = ?5`
     )
-      .bind(username, displayName, passwordHash, newToken, now, guestUser.id)
+      .bind(username, displayName, passwordHash, now, guestUser.id)
       .run();
+
+    await createUserSession(env.DB, guestUser.id, newToken, now);
+    await revokeSessionToken(env.DB, session.token);
 
     const upgraded = await env.DB.prepare(
       `SELECT id, username, display_name, is_guest, avatar_id, elo, wins, losses, draws, created_at, updated_at
@@ -345,6 +349,14 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
       user: upgraded ? toPublicUser(upgraded) : null,
       campaignProgress: parseCampaignRow(progressRow),
     });
+  }
+
+  if (action === 'logout') {
+    const token = extractBearerToken(request);
+    if (token) {
+      await revokeSessionToken(env.DB, token);
+    }
+    return jsonResponse({ ok: true });
   }
 
   return jsonResponse({ ok: false, error: 'Action autentikasi tidak dikenali.' }, 400);

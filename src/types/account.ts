@@ -42,6 +42,8 @@ export interface LeaderboardEntry {
 export interface AuthSessionResult {
   ok: boolean;
   error?: string;
+  status?: number;
+  unauthorized?: boolean;
   connectionMode: ConnectionMode;
   profile?: PlayerProfile;
   campaignProgress?: CampaignProgressState;
@@ -50,10 +52,26 @@ export interface AuthSessionResult {
 export interface ProfileMutationResult {
   ok: boolean;
   error?: string;
+  status?: number;
+  unauthorized?: boolean;
   connectionMode: ConnectionMode;
   profile?: PlayerProfile;
   campaignProgress?: CampaignProgressState;
   eloDelta?: number;
+}
+
+export type SessionVerifyStatus =
+  | 'none'
+  | 'valid'
+  | 'guest_refreshed'
+  | 'expired'
+  | 'offline';
+
+export interface SessionVerifyResult {
+  status: SessionVerifyStatus;
+  connectionMode: ConnectionMode;
+  profile?: PlayerProfile;
+  campaignProgress?: CampaignProgressState;
 }
 
 export interface LeaderboardResponse {

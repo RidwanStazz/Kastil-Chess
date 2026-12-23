@@ -282,6 +282,7 @@ export const idMessages = {
   'auth.submitRegister': 'Buat Akun Sekarang',
   'auth.submitLogin': 'Masuk',
   'auth.guestBtn': 'Main Sebagai Tamu (Guest)',
+  'auth.sessionExpiredToast': 'Sesi login berakhir, silakan masuk kembali.',
 
   // Multiplayer Lobby & Server URL Modal
   'mp.title': 'Multiplayer Online',

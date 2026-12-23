@@ -2,11 +2,17 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   applyEloUpdate,
+  AUTH_TOKEN_KEY,
+  AUTH_USER_KEY,
   calculateEloDelta,
   calculateWinRate,
+  classifySessionVerifyOutcome,
   getHighestUnlockedStage,
+  LEGACY_ACTIVE_PROFILE_KEY,
   mergeCampaignProgress,
   normalizePlayerProfile,
+  resolveMissingTokenAction,
+  resolveUnauthorizedAction,
   sortAndRankLeaderboard,
   validateDisplayName,
   validatePassword,
@@ -121,5 +127,81 @@ test('sortAndRankLeaderboard orders by ELO DESC then wins DESC and limits to 20'
       [2, '3'],
       [3, '1'],
     ]
+  );
+});
+
+test('session storage keys match expected persistent localStorage contract', () => {
+  assert.equal(AUTH_TOKEN_KEY, 'kastil_chess_token');
+  assert.equal(AUTH_USER_KEY, 'kastil_chess_user');
+  assert.equal(LEGACY_ACTIVE_PROFILE_KEY, 'kastil_chess_active_profile_v1');
+});
+
+test('classifySessionVerifyOutcome handles valid, 401 guest/registered, and offline errors safely', () => {
+  assert.equal(
+    classifySessionVerifyOutcome({ reachable: true, status: 200, ok: true, isGuest: false }),
+    'valid'
+  );
+  assert.equal(
+    classifySessionVerifyOutcome({ reachable: true, status: 401, ok: false, isGuest: true }),
+    'expired_guest'
+  );
+  assert.equal(
+    classifySessionVerifyOutcome({ reachable: true, status: 401, ok: false, isGuest: false }),
+    'expired_registered'
+  );
+  // Offline / unreachable / 503 / 500 must NEVER log out the user
+  assert.equal(
+    classifySessionVerifyOutcome({ reachable: false, status: 0, ok: false, isGuest: false }),
+    'offline'
+  );
+  assert.equal(
+    classifySessionVerifyOutcome({ reachable: true, status: 503, ok: false, isGuest: false }),
+    'offline'
+  );
+  assert.equal(
+    classifySessionVerifyOutcome({ reachable: true, status: 500, ok: false, isGuest: false }),
+    'offline'
+  );
+});
+
+test('resolveMissingTokenAction detects stale local-only profiles when Cloud D1 is live', () => {
+  assert.equal(
+    resolveMissingTokenAction({ cloudReachable: false, hasProfile: true, isGuest: false }),
+    'none'
+  );
+  assert.equal(
+    resolveMissingTokenAction({ cloudReachable: true, hasProfile: false, isGuest: false }),
+    'none'
+  );
+  assert.equal(
+    resolveMissingTokenAction({ cloudReachable: true, hasProfile: true, isGuest: true }),
+    'refresh_guest'
+  );
+  assert.equal(
+    resolveMissingTokenAction({ cloudReachable: true, hasProfile: true, isGuest: false }),
+    'expire_registered'
+  );
+});
+
+test('resolveUnauthorizedAction auto-retries Guest once and logs out Registered immediately', () => {
+  assert.equal(
+    resolveUnauthorizedAction({ reachable: true, status: 401, isGuest: true, alreadyRetried: false }),
+    'retry_guest'
+  );
+  assert.equal(
+    resolveUnauthorizedAction({ reachable: true, status: 401, isGuest: true, alreadyRetried: true }),
+    'none'
+  );
+  assert.equal(
+    resolveUnauthorizedAction({ reachable: true, status: 401, isGuest: false, alreadyRetried: false }),
+    'logout_registered'
+  );
+  assert.equal(
+    resolveUnauthorizedAction({ reachable: false, status: 401, isGuest: false, alreadyRetried: false }),
+    'none'
+  );
+  assert.equal(
+    resolveUnauthorizedAction({ reachable: true, status: 409, isGuest: false, alreadyRetried: false }),
+    'none'
   );
 });

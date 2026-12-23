@@ -1,5 +1,6 @@
-import { extractBearerToken, jsonResponse, toPublicUser } from './_crypto';
-import type { CampaignProgressRow, Env, PagesFunction, UserRow } from './_types';
+import { authenticateRequest } from './_auth';
+import { jsonResponse, toPublicUser } from './_crypto';
+import type { CampaignProgressRow, Env, PagesFunction } from './_types';
 
 const VALID_AVATARS = new Set([
   'golden-knight',
@@ -126,27 +127,16 @@ function computeSafeEloDelta(
   return raw;
 }
 
-async function authenticateRequest(request: Request, env: Env): Promise<UserRow | null> {
-  const token = extractBearerToken(request);
-  if (!token) return null;
-
-  return env.DB.prepare(
-    `SELECT id, username, display_name, is_guest, avatar_id, elo, wins, losses, draws, created_at, updated_at
-     FROM users WHERE auth_token = ?1`
-  )
-    .bind(token)
-    .first<UserRow>();
-}
-
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   if (!env?.DB) {
     return jsonResponse({ ok: false, error: 'Database D1 belum terhubung.' }, 503);
   }
 
-  const user = await authenticateRequest(request, env);
-  if (!user) {
+  const session = await authenticateRequest(request, env);
+  if (!session) {
     return jsonResponse({ ok: false, error: 'Akses ditolak. Silakan masuk terlebih dahulu.' }, 401);
   }
+  const user = session.user;
 
   const row = await env.DB.prepare(
     'SELECT user_id, unlocked_stage, stage_stars, updated_at FROM campaign_progress WHERE user_id = ?1'
@@ -172,10 +162,11 @@ const handleUpdate: PagesFunction<Env> = async ({ request, env }) => {
     return jsonResponse({ ok: false, error: 'Database D1 belum terhubung.' }, 503);
   }
 
-  const user = await authenticateRequest(request, env);
-  if (!user) {
+  const session = await authenticateRequest(request, env);
+  if (!session) {
     return jsonResponse({ ok: false, error: 'Akses ditolak. Silakan masuk terlebih dahulu.' }, 401);
   }
+  const user = session.user;
 
   let body: Record<string, unknown>;
   try {

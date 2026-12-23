@@ -1,5 +1,6 @@
-import { extractBearerToken, jsonResponse } from './_crypto';
-import type { Env, PagesFunction, UserRow } from './_types';
+import { authenticateRequest } from './_auth';
+import { jsonResponse } from './_crypto';
+import type { Env, PagesFunction } from './_types';
 
 const INITIAL_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
 const ROOM_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -78,17 +79,6 @@ function sanitizeLastMove(raw: unknown): string | null {
     clean.san = r.san;
   }
   return JSON.stringify(clean);
-}
-
-async function authenticate(request: Request, env: Env): Promise<UserRow | null> {
-  const token = extractBearerToken(request);
-  if (!token) return null;
-  return env.DB.prepare(
-    `SELECT id, username, display_name, is_guest, avatar_id, elo, wins, losses, draws, created_at, updated_at
-     FROM users WHERE auth_token = ?1`
-  )
-    .bind(token)
-    .first<UserRow>();
 }
 
 async function applyMatchStatsToUsers(
@@ -208,13 +198,14 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     return jsonResponse({ ok: false, error: 'Database D1 belum terhubung.' }, 503);
   }
 
-  const user = await authenticate(request, env);
-  if (!user) {
+  const session = await authenticateRequest(request, env);
+  if (!session) {
     return jsonResponse(
       { ok: false, error: 'Silakan masuk terlebih dahulu untuk bermain online.' },
       401
     );
   }
+  const user = session.user;
 
   let body: Record<string, unknown>;
   try {

@@ -1,4 +1,4 @@
-import type { AvatarId, ConnectionMode } from './account';
+import type { AvatarId, ConnectionMode, PlayerProfile } from './account';
 import type { PieceColor, PromotionPiece } from './chess';
 
 export type RoomStatus = 'waiting' | 'playing' | 'finished' | 'cancelled';
@@ -38,8 +38,11 @@ export interface MultiplayerRoom {
 export interface RoomApiResult {
   ok: boolean;
   error?: string;
+  status?: number;
+  unauthorized?: boolean;
   connectionMode: ConnectionMode;
   room?: MultiplayerRoom;
+  guestRefreshedProfile?: PlayerProfile;
 }
 
 export interface OpenRoomsResult {

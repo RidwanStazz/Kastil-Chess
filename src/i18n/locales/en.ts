@@ -284,6 +284,7 @@ export const enMessages: Record<TranslationKey, string> = {
   'auth.submitRegister': 'Create Account Now',
   'auth.submitLogin': 'Sign In',
   'auth.guestBtn': 'Play as Guest',
+  'auth.sessionExpiredToast': 'Session expired, please sign in again.',
 
   // Multiplayer Lobby & Server URL Modal
   'mp.title': 'Multiplayer Online',

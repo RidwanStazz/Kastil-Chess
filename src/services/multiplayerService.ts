@@ -8,7 +8,15 @@ import {
   normalizeRoomRecord,
   resolveHostColor,
 } from '../game/multiplayerLogic';
-import { apiRequest, getConnectionMode } from './accountService';
+import { resolveUnauthorizedAction } from '../game/accountLogic';
+import {
+  apiRequest,
+  clearSession,
+  getConnectionMode,
+  loadActiveLocalProfile,
+  loginAsGuest,
+  type ApiFetchResult,
+} from './accountService';
 import type { PlayerProfile } from '../types/account';
 import type { AiDifficultyConfig, ColorPreference, PieceColor, PromotionPiece } from '../types/chess';
 import type {
@@ -127,6 +135,62 @@ function upsertLocalRoom(room: MultiplayerRoom): MultiplayerRoom {
   return room;
 }
 
+interface RoomCloudPayload extends Record<string, unknown> {
+  ok: boolean;
+  error?: string;
+  room?: unknown;
+}
+
+async function runAuthenticatedRoomRequest(
+  bodyPayload: Record<string, unknown>,
+  actingProfile?: PlayerProfile | null
+): Promise<{
+  cloud: ApiFetchResult<RoomCloudPayload>;
+  unauthorized?: boolean;
+  guestRefreshedProfile?: PlayerProfile;
+}> {
+  const sendOnce = () =>
+    apiRequest<RoomCloudPayload>('/api/rooms', {
+      method: 'POST',
+      body: JSON.stringify(bodyPayload),
+    });
+
+  const first = await sendOnce();
+  const profile = actingProfile ?? loadActiveLocalProfile();
+  const action = resolveUnauthorizedAction({
+    reachable: first.reachable,
+    status: first.status,
+    isGuest: Boolean(profile?.isGuest),
+    alreadyRetried: false,
+  });
+
+  if (action === 'retry_guest') {
+    const refreshed = await loginAsGuest(profile?.avatarId ?? 'iron-pawn');
+    if (refreshed.ok && refreshed.profile && refreshed.connectionMode === 'cloud') {
+      const retried = await sendOnce();
+      if (retried.reachable && retried.status === 401) {
+        return {
+          cloud: retried,
+          unauthorized: true,
+          guestRefreshedProfile: refreshed.profile,
+        };
+      }
+      return {
+        cloud: retried,
+        guestRefreshedProfile: refreshed.profile,
+      };
+    }
+    return { cloud: first, unauthorized: true };
+  }
+
+  if (action === 'logout_registered') {
+    clearSession();
+    return { cloud: first, unauthorized: true };
+  }
+
+  return { cloud: first };
+}
+
 export async function fetchOpenRooms(): Promise<OpenRoomsResult> {
   const cloud = await apiRequest<{ ok: boolean; rooms?: unknown[] }>(
     '/api/rooms?list=open',
@@ -189,30 +253,45 @@ export async function createRoom(
   profile: PlayerProfile,
   colorPref: ColorPreference
 ): Promise<RoomApiResult> {
-  const cloud = await apiRequest<{ ok: boolean; error?: string; room?: unknown }>(
-    '/api/rooms',
+  const { cloud, unauthorized, guestRefreshedProfile } = await runAuthenticatedRoomRequest(
     {
-      method: 'POST',
-      body: JSON.stringify({
-        action: 'create',
-        hostColor: colorPref,
-      }),
-    }
+      action: 'create',
+      hostColor: colorPref,
+    },
+    profile
   );
+
+  if (unauthorized) {
+    return {
+      ok: false,
+      unauthorized: true,
+      status: 401,
+      error: cloud.data?.error || 'Sesi login berakhir, silakan masuk kembali.',
+      connectionMode: 'cloud',
+      guestRefreshedProfile,
+    };
+  }
 
   if (cloud.reachable && cloud.data) {
     if (!cloud.data.ok) {
       return {
         ok: false,
+        status: cloud.status,
         error: cloud.data.error || 'Gagal membuat room.',
         connectionMode: 'cloud',
+        guestRefreshedProfile,
       };
     }
     const room = normalizeRoomRecord(cloud.data.room);
     if (!room) {
-      return { ok: false, error: 'Respons room dari server tidak valid.', connectionMode: 'cloud' };
+      return {
+        ok: false,
+        error: 'Respons room dari server tidak valid.',
+        connectionMode: 'cloud',
+        guestRefreshedProfile,
+      };
     }
-    return { ok: true, connectionMode: 'cloud', room };
+    return { ok: true, connectionMode: 'cloud', room, guestRefreshedProfile };
   }
 
   // Graceful localStorage + BroadcastChannel fallback
@@ -265,30 +344,45 @@ export async function joinRoom(
     };
   }
 
-  const cloud = await apiRequest<{ ok: boolean; error?: string; room?: unknown }>(
-    '/api/rooms',
+  const { cloud, unauthorized, guestRefreshedProfile } = await runAuthenticatedRoomRequest(
     {
-      method: 'POST',
-      body: JSON.stringify({
-        action: 'join',
-        roomCode: code,
-      }),
-    }
+      action: 'join',
+      roomCode: code,
+    },
+    profile
   );
+
+  if (unauthorized) {
+    return {
+      ok: false,
+      unauthorized: true,
+      status: 401,
+      error: cloud.data?.error || 'Sesi login berakhir, silakan masuk kembali.',
+      connectionMode: 'cloud',
+      guestRefreshedProfile,
+    };
+  }
 
   if (cloud.reachable && cloud.data) {
     if (!cloud.data.ok) {
       return {
         ok: false,
+        status: cloud.status,
         error: cloud.data.error || 'Gagal bergabung ke room.',
         connectionMode: 'cloud',
+        guestRefreshedProfile,
       };
     }
     const room = normalizeRoomRecord(cloud.data.room);
     if (!room) {
-      return { ok: false, error: 'Respons room tidak valid.', connectionMode: 'cloud' };
+      return {
+        ok: false,
+        error: 'Respons room tidak valid.',
+        connectionMode: 'cloud',
+        guestRefreshedProfile,
+      };
     }
-    return { ok: true, connectionMode: 'cloud', room };
+    return { ok: true, connectionMode: 'cloud', room, guestRefreshedProfile };
   }
 
   const existing = loadLocalRooms().find((r) => r.roomCode === code);
@@ -338,28 +432,35 @@ export async function submitOnlineMove(
 ): Promise<RoomApiResult> {
   const code = normalizeRoomCode(roomCode);
 
-  const cloud = await apiRequest<{ ok: boolean; error?: string; room?: unknown }>(
-    '/api/rooms',
-    {
-      method: 'POST',
-      body: JSON.stringify({
-        action: 'move',
-        roomCode: code,
-        ...payload,
-      }),
-    }
-  );
+  const { cloud, unauthorized, guestRefreshedProfile } = await runAuthenticatedRoomRequest({
+    action: 'move',
+    roomCode: code,
+    ...payload,
+  });
+
+  if (unauthorized) {
+    return {
+      ok: false,
+      unauthorized: true,
+      status: 401,
+      error: cloud.data?.error || 'Sesi login berakhir, silakan masuk kembali.',
+      connectionMode: 'cloud',
+      guestRefreshedProfile,
+    };
+  }
 
   if (cloud.reachable && cloud.data) {
     if (!cloud.data.ok) {
       return {
         ok: false,
+        status: cloud.status,
         error: cloud.data.error || 'Gagal mengirim langkah.',
         connectionMode: 'cloud',
+        guestRefreshedProfile,
       };
     }
     const room = normalizeRoomRecord(cloud.data.room);
-    return { ok: true, connectionMode: 'cloud', room: room ?? undefined };
+    return { ok: true, connectionMode: 'cloud', room: room ?? undefined, guestRefreshedProfile };
   }
 
   const existing = loadLocalRooms().find((r) => r.roomCode === code);
@@ -391,27 +492,34 @@ export async function resignOrCancelRoom(
 ): Promise<RoomApiResult> {
   const code = normalizeRoomCode(roomCode);
 
-  const cloud = await apiRequest<{ ok: boolean; error?: string; room?: unknown }>(
-    '/api/rooms',
-    {
-      method: 'POST',
-      body: JSON.stringify({
-        action,
-        roomCode: code,
-      }),
-    }
-  );
+  const { cloud, unauthorized, guestRefreshedProfile } = await runAuthenticatedRoomRequest({
+    action,
+    roomCode: code,
+  });
+
+  if (unauthorized) {
+    return {
+      ok: false,
+      unauthorized: true,
+      status: 401,
+      error: cloud.data?.error || 'Sesi login berakhir, silakan masuk kembali.',
+      connectionMode: 'cloud',
+      guestRefreshedProfile,
+    };
+  }
 
   if (cloud.reachable && cloud.data) {
     if (!cloud.data.ok) {
       return {
         ok: false,
+        status: cloud.status,
         error: cloud.data.error || 'Gagal memproses permintaan.',
         connectionMode: 'cloud',
+        guestRefreshedProfile,
       };
     }
     const room = normalizeRoomRecord(cloud.data.room);
-    return { ok: true, connectionMode: 'cloud', room: room ?? undefined };
+    return { ok: true, connectionMode: 'cloud', room: room ?? undefined, guestRefreshedProfile };
   }
 
   const existing = loadLocalRooms().find((r) => r.roomCode === code);

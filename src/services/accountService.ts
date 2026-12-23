@@ -1,9 +1,14 @@
 import { buildApiUrl } from '../config/api';
 import {
   applyEloUpdate,
+  AUTH_TOKEN_KEY,
+  AUTH_USER_KEY,
+  classifySessionVerifyOutcome,
   DEFAULT_PLAYER_ELO,
+  LEGACY_ACTIVE_PROFILE_KEY,
   mergeCampaignProgress,
   normalizePlayerProfile,
+  resolveMissingTokenAction,
   sortAndRankLeaderboard,
   validateDisplayName,
   validatePassword,
@@ -24,10 +29,10 @@ import type {
   LeaderboardResponse,
   PlayerProfile,
   ProfileMutationResult,
+  SessionVerifyResult,
 } from '../types/account';
 import type { CampaignProgressState } from '../types/chess';
 
-const ACTIVE_PROFILE_KEY = 'kastil_chess_active_profile_v1';
 const LOCAL_USERS_KEY = 'kastil_chess_local_users_v1';
 const REQUEST_TIMEOUT_MS = 3800;
 
@@ -36,10 +41,6 @@ interface LocalUserRecord {
   passwordHash: string;
 }
 
-/**
- * In-memory Bearer token for Cloud D1 sessions (never persisted to localStorage).
- */
-let inMemoryAuthToken: string | null = null;
 let detectedMode: ConnectionMode = 'local';
 let cloudUnavailableUntil = 0;
 const CLOUD_RETRY_COOLDOWN_MS = 60_000;
@@ -223,12 +224,47 @@ function saveLocalUsers(users: LocalUserRecord[]): void {
   }
 }
 
+export function getStoredAuthToken(): string | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const token = window.localStorage.getItem(AUTH_TOKEN_KEY);
+    if (!token) return null;
+    const trimmed = token.trim();
+    return trimmed.length > 0 ? trimmed : null;
+  } catch {
+    return null;
+  }
+}
+
+function saveStoredAuthToken(token: string | null): void {
+  if (typeof window === 'undefined') return;
+  try {
+    if (!token || !token.trim()) {
+      window.localStorage.removeItem(AUTH_TOKEN_KEY);
+      return;
+    }
+    window.localStorage.setItem(AUTH_TOKEN_KEY, token.trim());
+  } catch {
+    // Ignore storage quota issues inside WebViews
+  }
+}
+
 export function loadActiveLocalProfile(): PlayerProfile | null {
   if (typeof window === 'undefined') return null;
   try {
-    const raw = window.localStorage.getItem(ACTIVE_PROFILE_KEY);
-    if (!raw) return null;
-    return normalizePlayerProfile(JSON.parse(raw));
+    const raw = window.localStorage.getItem(AUTH_USER_KEY);
+    if (raw) {
+      return normalizePlayerProfile(JSON.parse(raw));
+    }
+    // One-time migration from legacy profile storage key
+    const legacyRaw = window.localStorage.getItem(LEGACY_ACTIVE_PROFILE_KEY);
+    if (!legacyRaw) return null;
+    const migrated = normalizePlayerProfile(JSON.parse(legacyRaw));
+    if (migrated) {
+      window.localStorage.setItem(AUTH_USER_KEY, JSON.stringify(migrated));
+      window.localStorage.removeItem(LEGACY_ACTIVE_PROFILE_KEY);
+    }
+    return migrated;
   } catch {
     return null;
   }
@@ -238,13 +274,25 @@ function saveActiveLocalProfile(profile: PlayerProfile | null): void {
   if (typeof window === 'undefined') return;
   try {
     if (!profile) {
-      window.localStorage.removeItem(ACTIVE_PROFILE_KEY);
+      window.localStorage.removeItem(AUTH_USER_KEY);
+      window.localStorage.removeItem(LEGACY_ACTIVE_PROFILE_KEY);
       return;
     }
-    window.localStorage.setItem(ACTIVE_PROFILE_KEY, JSON.stringify(profile));
+    window.localStorage.setItem(AUTH_USER_KEY, JSON.stringify(profile));
+    window.localStorage.removeItem(LEGACY_ACTIVE_PROFILE_KEY);
   } catch {
     // Ignore storage quota issues
   }
+}
+
+export function saveSession(token: string | null, profile: PlayerProfile): void {
+  saveStoredAuthToken(token);
+  saveActiveLocalProfile(profile);
+}
+
+export function clearSession(): void {
+  saveStoredAuthToken(null);
+  saveActiveLocalProfile(null);
 }
 
 function upsertLocalUser(profile: PlayerProfile, passwordHash?: string): void {
@@ -293,8 +341,10 @@ export async function apiRequest<T extends Record<string, unknown>>(
     if (options.body && !headers.has('Content-Type')) {
       headers.set('Content-Type', 'application/json');
     }
-    if (inMemoryAuthToken && !headers.has('Authorization')) {
-      headers.set('Authorization', `Bearer ${inMemoryAuthToken}`);
+    // Always read the latest token directly from localStorage (never stale memory state)
+    const activeToken = getStoredAuthToken();
+    if (activeToken && !headers.has('Authorization')) {
+      headers.set('Authorization', `Bearer ${activeToken}`);
     }
 
     const res = await fetch(buildApiUrl(path), {
@@ -348,6 +398,110 @@ export async function probeCloudConnection(): Promise<ConnectionMode> {
   return detectedMode;
 }
 
+export async function verifyCloudSession(): Promise<SessionVerifyResult> {
+  const currentProfile = loadActiveLocalProfile();
+  const storedToken = getStoredAuthToken();
+
+  if (!currentProfile && !storedToken) {
+    return { status: 'none', connectionMode: detectedMode };
+  }
+
+  // Handle stale local-only profiles or missing tokens once Cloud D1 becomes reachable
+  if (!storedToken && currentProfile) {
+    const mode = await probeCloudConnection();
+    const action = resolveMissingTokenAction({
+      cloudReachable: mode === 'cloud',
+      hasProfile: true,
+      isGuest: currentProfile.isGuest,
+    });
+    if (action === 'none') {
+      return { status: 'offline', connectionMode: mode, profile: currentProfile };
+    }
+    if (action === 'refresh_guest') {
+      const refreshed = await loginAsGuest(currentProfile.avatarId);
+      if (refreshed.ok && refreshed.profile && refreshed.connectionMode === 'cloud') {
+        return {
+          status: 'guest_refreshed',
+          connectionMode: 'cloud',
+          profile: refreshed.profile,
+          campaignProgress: refreshed.campaignProgress,
+        };
+      }
+      return { status: 'offline', connectionMode: detectedMode, profile: currentProfile };
+    }
+    clearSession();
+    return { status: 'expired', connectionMode: 'cloud' };
+  }
+
+  const res = await tryCloudJson<{
+    ok: boolean;
+    error?: string;
+    user?: unknown;
+    campaignProgress?: unknown;
+  }>('/api/profile', { method: 'GET' }, true);
+
+  const classification = classifySessionVerifyOutcome({
+    reachable: res.reachable,
+    status: res.status,
+    ok: Boolean(res.data?.ok),
+    isGuest: Boolean(currentProfile?.isGuest),
+  });
+
+  if (classification === 'offline') {
+    return {
+      status: 'offline',
+      connectionMode: res.reachable ? detectedMode : 'local',
+      profile: currentProfile ?? undefined,
+    };
+  }
+
+  if (classification === 'expired_guest') {
+    const refreshed = await loginAsGuest(currentProfile?.avatarId ?? 'iron-pawn');
+    if (refreshed.ok && refreshed.profile && refreshed.connectionMode === 'cloud') {
+      return {
+        status: 'guest_refreshed',
+        connectionMode: 'cloud',
+        profile: refreshed.profile,
+        campaignProgress: refreshed.campaignProgress,
+      };
+    }
+    return {
+      status: 'offline',
+      connectionMode: detectedMode,
+      profile: currentProfile ?? undefined,
+    };
+  }
+
+  if (classification === 'expired_registered') {
+    clearSession();
+    return { status: 'expired', connectionMode: 'cloud' };
+  }
+
+  const remoteProfile = normalizePlayerProfile(res.data?.user);
+  if (!remoteProfile) {
+    return {
+      status: 'offline',
+      connectionMode: detectedMode,
+      profile: currentProfile ?? undefined,
+    };
+  }
+
+  // Keep existing valid token and persist latest synced user profile
+  saveSession(storedToken, remoteProfile);
+
+  const localProgress = loadCampaignProgress();
+  const remoteProgress = normalizeProgressState(res.data?.campaignProgress);
+  const mergedCampaign = mergeCampaignProgress(localProgress, remoteProgress);
+  saveCampaignProgress(mergedCampaign);
+
+  return {
+    status: 'valid',
+    connectionMode: 'cloud',
+    profile: remoteProfile,
+    campaignProgress: mergedCampaign,
+  };
+}
+
 async function syncAndMergeCampaignAfterAuth(
   remoteRaw: unknown
 ): Promise<CampaignProgressState> {
@@ -356,7 +510,7 @@ async function syncAndMergeCampaignAfterAuth(
   const merged = mergeCampaignProgress(localProgress, remoteProgress);
   saveCampaignProgress(merged);
 
-  if (inMemoryAuthToken && detectedMode === 'cloud') {
+  if (getStoredAuthToken() && detectedMode === 'cloud') {
     await tryCloudJson<{ ok: boolean; campaignProgress?: unknown }>('/api/profile', {
       method: 'PUT',
       body: JSON.stringify({
@@ -415,8 +569,8 @@ export async function registerAccount(input: {
     if (!profile) {
       return { ok: false, error: 'Respons profil dari server tidak valid.', connectionMode: 'cloud' };
     }
-    inMemoryAuthToken = typeof cloud.data.authToken === 'string' ? cloud.data.authToken : null;
-    saveActiveLocalProfile(profile);
+    const token = typeof cloud.data.authToken === 'string' ? cloud.data.authToken : null;
+    saveSession(token, profile);
     const mergedCampaign = await syncAndMergeCampaignAfterAuth(cloud.data.campaignProgress);
     return {
       ok: true,
@@ -452,9 +606,8 @@ export async function registerAccount(input: {
     updatedAt: now,
   };
   const passwordHash = await hashLocalPassword(input.password);
-  inMemoryAuthToken = null;
   upsertLocalUser(profile, passwordHash);
-  saveActiveLocalProfile(profile);
+  saveSession(null, profile);
   const campaignProgress = loadCampaignProgress();
 
   return {
@@ -505,8 +658,8 @@ export async function loginAccount(input: {
     if (!profile) {
       return { ok: false, error: 'Respons profil dari server tidak valid.', connectionMode: 'cloud' };
     }
-    inMemoryAuthToken = typeof cloud.data.authToken === 'string' ? cloud.data.authToken : null;
-    saveActiveLocalProfile(profile);
+    const token = typeof cloud.data.authToken === 'string' ? cloud.data.authToken : null;
+    saveSession(token, profile);
     const mergedCampaign = await syncAndMergeCampaignAfterAuth(cloud.data.campaignProgress);
     return {
       ok: true,
@@ -539,8 +692,7 @@ export async function loginAccount(input: {
     };
   }
 
-  inMemoryAuthToken = null;
-  saveActiveLocalProfile(match.profile);
+  saveSession(null, match.profile);
   const campaignProgress = loadCampaignProgress();
 
   return {
@@ -569,8 +721,8 @@ export async function loginAsGuest(avatarId: AvatarId = 'iron-pawn'): Promise<Au
   if (cloud.reachable && cloud.data && cloud.data.ok) {
     const profile = normalizePlayerProfile(cloud.data.user);
     if (profile) {
-      inMemoryAuthToken = typeof cloud.data.authToken === 'string' ? cloud.data.authToken : null;
-      saveActiveLocalProfile(profile);
+      const token = typeof cloud.data.authToken === 'string' ? cloud.data.authToken : null;
+      saveSession(token, profile);
       const mergedCampaign = await syncAndMergeCampaignAfterAuth(cloud.data.campaignProgress);
       return {
         ok: true,
@@ -602,8 +754,7 @@ export async function loginAsGuest(avatarId: AvatarId = 'iron-pawn'): Promise<Au
     updatedAt: now,
   };
 
-  inMemoryAuthToken = null;
-  saveActiveLocalProfile(profile);
+  saveSession(null, profile);
   return {
     ok: true,
     connectionMode: 'local',
@@ -630,7 +781,7 @@ export async function upgradeGuestAccount(
   const cleanUsername = input.username.trim().toLowerCase();
   const cleanDisplayName = input.displayName.trim();
 
-  if (detectedMode === 'cloud' && inMemoryAuthToken) {
+  if (detectedMode === 'cloud' && getStoredAuthToken()) {
     const cloud = await tryCloudJson<{
       ok: boolean;
       error?: string;
@@ -649,8 +800,18 @@ export async function upgradeGuestAccount(
 
     if (cloud.reachable && cloud.data) {
       if (!cloud.data.ok) {
+        if (cloud.status === 401) {
+          return {
+            ok: false,
+            unauthorized: true,
+            status: 401,
+            error: cloud.data.error || 'Sesi tamu berakhir. Silakan ulangi.',
+            connectionMode: 'cloud',
+          };
+        }
         return {
           ok: false,
+          status: cloud.status,
           error: cloud.data.error || 'Gagal upgrade akun tamu.',
           connectionMode: 'cloud',
         };
@@ -659,8 +820,8 @@ export async function upgradeGuestAccount(
       if (!upgraded) {
         return { ok: false, error: 'Respons upgrade tidak valid.', connectionMode: 'cloud' };
       }
-      inMemoryAuthToken = typeof cloud.data.authToken === 'string' ? cloud.data.authToken : null;
-      saveActiveLocalProfile(upgraded);
+      const token = typeof cloud.data.authToken === 'string' ? cloud.data.authToken : null;
+      saveSession(token, upgraded);
       const mergedCampaign = await syncAndMergeCampaignAfterAuth(cloud.data.campaignProgress);
       return {
         ok: true,
@@ -725,7 +886,7 @@ export async function updatePlayerProfile(
     updatedAt: new Date().toISOString(),
   };
 
-  if (detectedMode === 'cloud' && inMemoryAuthToken) {
+  if (detectedMode === 'cloud' && getStoredAuthToken()) {
     const cloud = await tryCloudJson<{ ok: boolean; error?: string; user?: unknown }>(
       '/api/profile',
       {
@@ -739,8 +900,19 @@ export async function updatePlayerProfile(
     );
     if (cloud.reachable && cloud.data) {
       if (!cloud.data.ok) {
+        if (cloud.status === 401 && !currentProfile.isGuest) {
+          clearSession();
+          return {
+            ok: false,
+            unauthorized: true,
+            status: 401,
+            error: cloud.data.error || 'Sesi login berakhir, silakan masuk kembali.',
+            connectionMode: 'cloud',
+          };
+        }
         return {
           ok: false,
+          status: cloud.status,
           error: cloud.data.error || 'Gagal menyimpan perubahan profil.',
           connectionMode: 'cloud',
         };
@@ -779,7 +951,7 @@ export async function recordMatchOutcome(
     updatedAt: new Date().toISOString(),
   };
 
-  if (detectedMode === 'cloud' && inMemoryAuthToken) {
+  if (detectedMode === 'cloud' && getStoredAuthToken()) {
     const cloud = await tryCloudJson<{
       ok: boolean;
       error?: string;
@@ -895,6 +1067,21 @@ export async function fetchLeaderboard(
 }
 
 export function logoutAccount(): void {
-  inMemoryAuthToken = null;
-  saveActiveLocalProfile(null);
+  const token = getStoredAuthToken();
+  const shouldRevokeRemote = Boolean(token && detectedMode === 'cloud');
+  clearSession();
+
+  if (shouldRevokeRemote && token) {
+    void fetch(buildApiUrl('/api/auth'), {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({ action: 'logout' }),
+    }).catch(() => {
+      // Non-fatal: local session is already cleared
+    });
+  }
 }

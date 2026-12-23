@@ -192,3 +192,56 @@ export function getRankBadgeLabel(elo: number): string {
   if (elo >= 850) return 'Penantang';
   return 'Pemula';
 }
+
+export const AUTH_TOKEN_KEY = 'kastil_chess_token';
+export const AUTH_USER_KEY = 'kastil_chess_user';
+export const LEGACY_ACTIVE_PROFILE_KEY = 'kastil_chess_active_profile_v1';
+
+export type VerifyClassification =
+  | 'valid'
+  | 'expired_guest'
+  | 'expired_registered'
+  | 'offline';
+
+export function classifySessionVerifyOutcome(input: {
+  reachable: boolean;
+  status: number;
+  ok: boolean;
+  isGuest: boolean;
+}): VerifyClassification {
+  if (!input.reachable || input.status === 0 || input.status === 503) {
+    return 'offline';
+  }
+  if (input.status === 401) {
+    return input.isGuest ? 'expired_guest' : 'expired_registered';
+  }
+  if (input.status >= 200 && input.status < 300 && input.ok) {
+    return 'valid';
+  }
+  return 'offline';
+}
+
+export type MissingTokenAction = 'none' | 'refresh_guest' | 'expire_registered';
+
+export function resolveMissingTokenAction(input: {
+  cloudReachable: boolean;
+  hasProfile: boolean;
+  isGuest: boolean;
+}): MissingTokenAction {
+  if (!input.hasProfile || !input.cloudReachable) return 'none';
+  return input.isGuest ? 'refresh_guest' : 'expire_registered';
+}
+
+export type UnauthorizedAction = 'retry_guest' | 'logout_registered' | 'none';
+
+export function resolveUnauthorizedAction(input: {
+  reachable: boolean;
+  status: number;
+  isGuest: boolean;
+  alreadyRetried: boolean;
+}): UnauthorizedAction {
+  if (!input.reachable || input.status !== 401) return 'none';
+  if (input.isGuest && !input.alreadyRetried) return 'retry_guest';
+  if (!input.isGuest) return 'logout_registered';
+  return 'none';
+}
