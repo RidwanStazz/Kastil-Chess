@@ -702,6 +702,40 @@ export function useChessGame(options: UseChessGameOptions = {}) {
     [executeMove]
   );
 
+  const syncPositionFromRoom = useCallback(
+    (nextFen: string, nextPgn?: string) => {
+      const c = chessRef.current;
+      let loadedHistory = false;
+      if (nextPgn && nextPgn.trim().length > 0) {
+        try {
+          c.loadPgn(nextPgn);
+          loadedHistory = true;
+        } catch {
+          loadedHistory = false;
+        }
+      }
+      if (!loadedHistory) {
+        try {
+          c.load(nextFen);
+        } catch {
+          return false;
+        }
+      }
+      setSelectedSquare(null);
+      setLegalTargets([]);
+      setPendingPromotion(null);
+      if (loadedHistory) {
+        syncFromHistory();
+      } else {
+        setLastMove(null);
+        setHistorySan([]);
+        setFen(c.fen());
+      }
+      return true;
+    },
+    [syncFromHistory]
+  );
+
   const applyRemoteGameEnd = useCallback(
     (endOutcome: MatchOutcome, endWinner: PieceColor | null) => {
       if (phaseRef.current === 'gameover') return;
@@ -797,6 +831,7 @@ export function useChessGame(options: UseChessGameOptions = {}) {
     soundEnabled,
     startMatch,
     applyRemoteMove,
+    syncPositionFromRoom,
     applyRemoteGameEnd,
     handleSquareClick,
     confirmPromotion,

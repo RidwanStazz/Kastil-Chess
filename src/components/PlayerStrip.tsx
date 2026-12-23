@@ -116,30 +116,39 @@ export function PlayerStrip({
             )}
           </div>
 
-          {/* Captured pieces row */}
-          <div className="flex items-center gap-0.5 min-h-[20px] mt-0.5 overflow-hidden">
+          {/* Captured pieces row & material advantage badge */}
+          <div
+            data-testid={`captured-pieces-${color}`}
+            className="flex items-center gap-1.5 min-h-[22px] mt-1 overflow-hidden"
+          >
             {capturedPieces.length === 0 ? (
-              <span className="text-[11px] text-slate-400 whitespace-nowrap">
+              <span className="text-[11px] text-slate-400/90 whitespace-nowrap">
                 {t('arena.noCaptures')}
               </span>
             ) : (
-              <>
-                <div className="flex items-center -space-x-1 overflow-hidden">
-                  {capturedPieces.map((pt, idx) => (
-                    <span key={`${pt}-${idx}`} className="w-[18px] h-[18px] shrink-0">
-                      <ChessPieceSvg type={pt} color={capturedColor} className="w-full h-full" />
-                    </span>
-                  ))}
-                </div>
-                {advantage > 0 && (
+              <div className="inline-flex items-center -space-x-1 rounded-full bg-white/[0.06] border border-white/10 px-1.5 py-0.5 max-w-full overflow-hidden">
+                {capturedPieces.map((pt, idx) => (
                   <span
-                    data-testid={`material-adv-${color}`}
-                    className="ml-2 inline-flex items-center rounded-full bg-amber-400/15 border border-amber-300/25 px-2 py-0.5 text-[10px] font-mono font-semibold text-amber-300 tabular-nums whitespace-nowrap"
+                    key={`${pt}-${idx}`}
+                    data-piece={pt}
+                    className={`w-[18px] h-[18px] shrink-0 ${
+                      capturedColor === 'b'
+                        ? 'drop-shadow-[0_0_2px_rgba(226,232,240,0.65)]'
+                        : 'drop-shadow-[0_1px_1px_rgba(0,0,0,0.6)]'
+                    }`}
                   >
-                    +{advantage}
+                    <ChessPieceSvg type={pt} color={capturedColor} className="w-full h-full" />
                   </span>
-                )}
-              </>
+                ))}
+              </div>
+            )}
+            {advantage > 0 && (
+              <span
+                data-testid={`material-adv-${color}`}
+                className="inline-flex items-center rounded-full bg-amber-400/18 border border-amber-300/35 px-2 py-0.5 text-[10px] font-mono font-bold text-amber-300 tabular-nums whitespace-nowrap shrink-0"
+              >
+                +{advantage}
+              </span>
             )}
           </div>
         </div>

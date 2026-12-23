@@ -1,5 +1,6 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { squareToGrid } from '../game/chessRules';
+import { useCustomization } from '../game/CustomizationContext';
 import { ImpactCanvasEngine } from '../game/impactCanvas';
 import type { ImpactTriggerPayload } from '../hooks/useChessGame';
 import { useLanguage } from '../i18n/LanguageContext';
@@ -105,6 +106,7 @@ function ChessBoardBase({
   onSquareClick,
 }: ChessBoardProps) {
   const { t } = useLanguage();
+  const { boardTheme, boardThemeConfig, captureFx } = useCustomization();
   const shakeWrapRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const engineRef = useRef<ImpactCanvasEngine | null>(null);
@@ -125,6 +127,7 @@ function ChessBoardBase({
     const canvas = canvasRef.current;
     if (!canvas) return;
     const engine = new ImpactCanvasEngine(canvas);
+    engine.setFxStyle(captureFx);
     engineRef.current = engine;
 
     const ro = new ResizeObserver(() => {
@@ -142,6 +145,11 @@ function ChessBoardBase({
     };
   }, []);
 
+  // Sync selected capture FX style live without resetting board or game state
+  useEffect(() => {
+    engineRef.current?.setFxStyle(captureFx);
+  }, [captureFx]);
+
   // Trigger canvas FX + decaying trauma screen-shake
   useEffect(() => {
     if (!impactEvent || impactEvent.id === lastImpactIdRef.current) return;
@@ -154,7 +162,8 @@ function ChessBoardBase({
           impactEvent.col,
           impactEvent.row,
           impactEvent.tier,
-          impactEvent.directionAngle
+          impactEvent.directionAngle,
+          captureFx
         );
       } else if (impactEvent.kind === 'check') {
         engine.triggerCheckPulse(impactEvent.col, impactEvent.row);
@@ -221,10 +230,16 @@ function ChessBoardBase({
       ref={shakeWrapRef}
       className="relative w-full aspect-square will-change-transform select-none"
       data-testid="chess-board-container"
+      data-board-theme={boardTheme}
+      data-capture-fx={captureFx}
     >
-      {/* Sculpted anodized smoked-glass board frame */}
-      <div className="absolute inset-0 rounded-[20px] bg-gradient-to-b from-[#283349] to-[#172030] p-[6px] sm:p-[9px] border border-white/15 board-frame-shadow">
-        <div className="relative w-full h-full rounded-[12px] overflow-hidden ring-1 ring-black/35">
+      {/* Sculpted themed board frame */}
+      <div
+        className={`absolute inset-0 rounded-[20px] bg-gradient-to-b ${boardThemeConfig.frameGradientClass} p-[6px] sm:p-[9px] border ${boardThemeConfig.frameBorderClass} board-frame-shadow transition-colors duration-300`}
+      >
+        <div
+          className={`relative w-full h-full rounded-[12px] overflow-hidden ring-1 ${boardThemeConfig.innerRingClass}`}
+        >
           {/* 8x8 accessible button grid */}
           <div
             className="grid grid-cols-8 grid-rows-8 w-full h-full"
@@ -248,7 +263,9 @@ function ChessBoardBase({
                 (activeSlide.to === cell.square ||
                   activeSlide.secondary?.to === cell.square);
 
-              const coordColor = cell.isLight ? 'text-[#46615B]' : 'text-[#E4DBC8]/85';
+              const coordColor = cell.isLight
+                ? boardThemeConfig.coordLight
+                : boardThemeConfig.coordDark;
               const showRankLabel = col === 0;
               const showFileLabel = row === 7;
 
@@ -272,17 +289,30 @@ function ChessBoardBase({
                   aria-label={`${cell.square} ${pieceDesc}${statusSuffix}`}
                   disabled={!interactive}
                   onClick={() => onSquareClick(cell.square)}
-                  className={`relative flex items-center justify-center w-full h-full p-0 m-0 border-0 outline-none focus-visible:z-30 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#E5A93C] transition-colors duration-100 ${
-                    cell.isLight ? 'square-light' : 'square-dark'
-                  } ${interactive ? 'cursor-pointer' : 'cursor-default'}`}
+                  style={{
+                    backgroundColor: cell.isLight
+                      ? boardThemeConfig.lightSquareBg
+                      : boardThemeConfig.darkSquareBg,
+                    backgroundImage: cell.isLight
+                      ? boardThemeConfig.lightSquareGradient
+                      : boardThemeConfig.darkSquareGradient,
+                    boxShadow: boardThemeConfig.squareBorderShadow,
+                    ['--tw-ring-color' as string]: boardThemeConfig.focusRingColor,
+                  }}
+                  className={`relative flex items-center justify-center w-full h-full p-0 m-0 border-0 outline-none focus-visible:z-30 focus-visible:ring-2 focus-visible:ring-inset transition-colors duration-200 ${
+                    interactive ? 'cursor-pointer' : 'cursor-default'
+                  }`}
                 >
                   {/* Last move subtle warm highlight */}
                   {(isLastFrom || isLastTo) && (
                     <span
                       aria-hidden="true"
-                      className={`pointer-events-none absolute inset-0 ${
-                        isLastTo ? 'bg-[#E5A93C]/34' : 'bg-[#E5A93C]/22'
-                      }`}
+                      className="pointer-events-none absolute inset-0"
+                      style={{
+                        backgroundColor: isLastTo
+                          ? boardThemeConfig.lastMoveToBg
+                          : boardThemeConfig.lastMoveFromBg,
+                      }}
                     />
                   )}
 
@@ -290,7 +320,11 @@ function ChessBoardBase({
                   {isSelected && (
                     <span
                       aria-hidden="true"
-                      className="pointer-events-none absolute inset-0 bg-[#E5A93C]/45 ring-2 ring-inset ring-[#FFE082]"
+                      className="pointer-events-none absolute inset-0"
+                      style={{
+                        backgroundColor: boardThemeConfig.selectedBg,
+                        boxShadow: `inset 0 0 0 2px ${boardThemeConfig.selectedRingColor}`,
+                      }}
                     />
                   )}
 
@@ -310,7 +344,8 @@ function ChessBoardBase({
                   {showRankLabel && (
                     <span
                       aria-hidden="true"
-                      className={`pointer-events-none absolute top-[2px] left-[3px] text-[9px] sm:text-[10px] font-mono font-semibold leading-none ${coordColor}`}
+                      style={{ color: coordColor }}
+                      className="pointer-events-none absolute top-[2px] left-[3px] text-[9px] sm:text-[10px] font-mono font-semibold leading-none"
                     >
                       {cell.rank}
                     </span>
@@ -318,7 +353,8 @@ function ChessBoardBase({
                   {showFileLabel && (
                     <span
                       aria-hidden="true"
-                      className={`pointer-events-none absolute bottom-[2px] right-[3px] text-[9px] sm:text-[10px] font-mono font-semibold leading-none ${coordColor}`}
+                      style={{ color: coordColor }}
+                      className="pointer-events-none absolute bottom-[2px] right-[3px] text-[9px] sm:text-[10px] font-mono font-semibold leading-none"
                     >
                       {cell.file}
                     </span>
@@ -345,7 +381,11 @@ function ChessBoardBase({
                   {legal && !legal.isCapture && (
                     <span
                       aria-hidden="true"
-                      className="pointer-events-none absolute z-20 w-[28%] h-[28%] rounded-full bg-[#0D1117]/42 ring-1 ring-white/15"
+                      style={{
+                        backgroundColor: boardThemeConfig.quietDotBg,
+                        boxShadow: `0 0 0 1px ${boardThemeConfig.quietDotRing}`,
+                      }}
+                      className="pointer-events-none absolute z-20 w-[28%] h-[28%] rounded-full"
                     />
                   )}
 

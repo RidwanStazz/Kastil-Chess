@@ -104,6 +104,33 @@ test('captured summary and material difference track captures and promotions', (
   const afterUndo = computeCapturedSummary(chess);
   assert.deepEqual(afterUndo.byWhite, []);
   assert.equal(afterUndo.materialDiff, 0);
+
+  // FEN-only fallback (no history) sorts Queen -> Rook -> Bishop -> Knight -> Pawn
+  const fenOnly = new Chess('4k3/8/8/8/8/8/PPPPPPPP/RNBQKBNR w - - 0 1');
+  const fenSummary = computeCapturedSummary(fenOnly);
+  assert.deepEqual(fenSummary.byWhite, [
+    'q',
+    'r',
+    'r',
+    'b',
+    'b',
+    'n',
+    'n',
+    'p',
+    'p',
+    'p',
+    'p',
+    'p',
+    'p',
+    'p',
+    'p',
+  ]);
+  assert.equal(fenSummary.materialDiff, 39);
+
+  // Promotion without capture still awards live material diff (+8)
+  const promoFen = new Chess('3Qk3/8/8/8/8/8/8/4K3 w - - 0 1');
+  const promoSummary = computeCapturedSummary(promoFen);
+  assert.equal(promoSummary.materialDiff, 9);
 });
 
 test('Fools Mate evaluates to checkmate for Black and finds White king square', () => {

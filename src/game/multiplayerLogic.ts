@@ -33,6 +33,46 @@ export function isValidRoomCode(code: string): boolean {
   return /^[A-Z0-9]{6}$/.test(code);
 }
 
+/**
+ * Builds an absolute deep link URL for inviting a friend directly into a room.
+ */
+export function buildInviteRoomUrl(origin: string, roomCode: string): string {
+  const cleanOrigin = origin.replace(/\/+$/, '');
+  const cleanCode = normalizeRoomCode(roomCode);
+  return `${cleanOrigin}/?room=${cleanCode}`;
+}
+
+/**
+ * Extracts and validates a 6-character ?room=XXXXXX invite code from URL search string.
+ */
+export function extractInviteRoomCodeFromSearch(search: string): string | null {
+  if (!search) return null;
+  try {
+    const params = new URLSearchParams(search);
+    const raw = params.get('room');
+    if (!raw) return null;
+    const normalized = normalizeRoomCode(raw);
+    return isValidRoomCode(normalized) ? normalized : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Removes the `room` query parameter from a URL search string while preserving others.
+ */
+export function buildSearchWithoutRoomParam(search: string): string {
+  if (!search) return '';
+  try {
+    const params = new URLSearchParams(search);
+    params.delete('room');
+    const rest = params.toString();
+    return rest ? `?${rest}` : '';
+  } catch {
+    return '';
+  }
+}
+
 export function resolveHostColor(pref: ColorPreference): PieceColor {
   if (pref === 'random') {
     return Math.random() < 0.5 ? 'w' : 'b';

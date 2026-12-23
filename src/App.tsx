@@ -3,6 +3,7 @@ import {
   Flag,
   FlipVertical2,
   History,
+  Palette,
   RotateCcw,
   Star,
   Trophy,
@@ -26,12 +27,15 @@ import { PromotionModal } from './components/PromotionModal';
 import { ServerUrlModal } from './components/ServerUrlModal';
 import { applyEloUpdate } from './game/accountLogic';
 import { getStageById } from './game/campaignConfig';
+import { useCustomization } from './game/CustomizationContext';
 import {
   getDifficultyTranslation,
   getOutcomeTranslation,
 } from './i18n/i18nLogic';
 import { useLanguage } from './i18n/LanguageContext';
 import {
+  buildSearchWithoutRoomParam,
+  extractInviteRoomCodeFromSearch,
   getOpponentInfoInRoom,
   getPlayerColorInRoom,
 } from './game/multiplayerLogic';
@@ -90,8 +94,12 @@ import type { MultiplayerRoom } from './types/multiplayer';
 
 export default function App() {
   const { lang, t } = useLanguage();
+  const { openSheet: openCustomization } = useCustomization();
   const [screen, setScreen] = useState<AppScreen>(() => {
     if (typeof window !== 'undefined') {
+      if (extractInviteRoomCodeFromSearch(window.location.search)) {
+        return 'multiplayer';
+      }
       const params = new URLSearchParams(window.location.search);
       if (params.get('autostart') === '1') {
         return 'playing';
@@ -129,6 +137,7 @@ export default function App() {
   const [aboutMarkOneOpen, setAboutMarkOneOpen] = useState(false);
   const [showSplash, setShowSplash] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
+    if (extractInviteRoomCodeFromSearch(window.location.search)) return false;
     const params = new URLSearchParams(window.location.search);
     if (params.get('autostart') === '1') return false;
     try {
@@ -162,6 +171,8 @@ export default function App() {
   const [openRoomsLoading, setOpenRoomsLoading] = useState(false);
   const [mpActionLoading, setMpActionLoading] = useState(false);
   const [mpError, setMpError] = useState<string | null>(null);
+  const [autoJoinRoomCode, setAutoJoinRoomCode] = useState<string | null>(null);
+  const deepLinkHandledRef = useRef(false);
 
   const lastAppliedMoveCountRef = useRef(0);
   const simReplyTimerRef = useRef<number | null>(null);
@@ -496,11 +507,14 @@ export default function App() {
         if (room.moveCount > lastAppliedMoveCountRef.current && room.lastMove) {
           lastAppliedMoveCountRef.current = room.moveCount;
           if (room.fen !== game.fen) {
-            game.applyRemoteMove({
+            const applied = game.applyRemoteMove({
               from: room.lastMove.from,
               to: room.lastMove.to,
               promotion: room.lastMove.promotion,
             });
+            if (!applied) {
+              game.syncPositionFromRoom(room.fen, room.pgn);
+            }
           }
         }
 
@@ -700,6 +714,60 @@ export default function App() {
     },
     [ensureActiveProfile, startOnlineSession, t]
   );
+
+  // Auto-join when app is opened via deep link ?room=XXXXXX
+  useEffect(() => {
+    if (deepLinkHandledRef.current || typeof window === 'undefined') return;
+    const inviteCode = extractInviteRoomCodeFromSearch(window.location.search);
+    if (!inviteCode) return;
+
+    deepLinkHandledRef.current = true;
+    const cleanSearch = buildSearchWithoutRoomParam(window.location.search);
+    try {
+      window.history.replaceState(
+        null,
+        '',
+        `${window.location.pathname}${cleanSearch}${window.location.hash}`
+      );
+    } catch {
+      // Ignore history API restrictions in embedded frames
+    }
+
+    setShowSplash(false);
+    setScreen('multiplayer');
+    setMpError(null);
+    setAutoJoinRoomCode(inviteCode);
+    setMpActionLoading(true);
+
+    void (async () => {
+      try {
+        const activeProf = await ensureActiveProfile();
+        if (!activeProf) {
+          setMpError(t('err.needAuthJoinRoom'));
+          setAuthModalMode('login');
+          return;
+        }
+        const res = await joinRoom(activeProf, inviteCode);
+        setConnectionMode(res.connectionMode);
+        if (!res.ok || !res.room) {
+          setMpError(
+            res.error ?? t('mp.inviteInvalidOrExpired', { code: inviteCode })
+          );
+          void refreshOpenRooms();
+          return;
+        }
+        if (res.room.status === 'playing') {
+          startOnlineSession(res.room);
+        } else {
+          waitingRoomRef.current = res.room;
+          setWaitingRoom(res.room);
+        }
+      } finally {
+        setAutoJoinRoomCode(null);
+        setMpActionLoading(false);
+      }
+    })();
+  }, [ensureActiveProfile, refreshOpenRooms, startOnlineSession, t]);
 
   const handleCancelRoom = useCallback(async () => {
     const current = waitingRoomRef.current;
@@ -927,6 +995,7 @@ export default function App() {
           openRooms={openRooms}
           openRoomsLoading={openRoomsLoading}
           actionLoading={mpActionLoading}
+          autoJoinRoomCode={autoJoinRoomCode}
           error={mpError}
           onBack={handleBackToMenu}
           onOpenServerSettings={() => setServerUrlModalOpen(true)}
@@ -1137,6 +1206,17 @@ export default function App() {
 
             <button
               type="button"
+              onClick={openCustomization}
+              data-testid="open-customization-btn-arena"
+              aria-label={t('custom.openAria')}
+              title={t('custom.openTitle')}
+              className="inline-flex items-center justify-center w-8 h-8 rounded-full bg-white/10 hover:bg-white/16 border border-white/15 text-amber-300 transition-all duration-200 active:scale-[0.95] shrink-0 cursor-pointer"
+            >
+              <Palette className="w-4 h-4" />
+            </button>
+
+            <button
+              type="button"
               onClick={() => setMobileHistoryOpen(true)}
               aria-label={t('arena.viewHistoryAria')}
               className="lg:hidden inline-flex items-center gap-1.5 rounded-full bg-white/10 hover:bg-white/15 border border-white/15 px-3 py-1 text-xs font-semibold text-white transition-all duration-200 active:scale-[0.98] whitespace-nowrap cursor-pointer"
@@ -1154,7 +1234,7 @@ export default function App() {
           {/* Center Board Column */}
           <section
             aria-label={t('arena.boardSectionAria')}
-            className="w-full max-w-[min(95vw,calc(100dvh-270px),640px)] lg:max-w-[min(calc(100dvh-225px),640px)] flex flex-col gap-2 sm:gap-2.5 shrink-0"
+            className="w-full max-w-[min(95vw,calc(100dvh-270px),640px)] lg:max-w-[min(calc(100dvh-265px),640px)] flex flex-col gap-2 sm:gap-2.5 shrink-0"
           >
             {renderPlayerStrip(topColor)}
 

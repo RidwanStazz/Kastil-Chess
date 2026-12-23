@@ -1,5 +1,6 @@
-import { ChevronRight, Globe, Star, Swords, Trophy, User, Users } from 'lucide-react';
+import { ChevronRight, Globe, Palette, Star, Swords, Trophy, User, Users } from 'lucide-react';
 import { formatShortElo } from '../game/accountLogic';
+import { useCustomization } from '../game/CustomizationContext';
 import { useLanguage } from '../i18n/LanguageContext';
 import type { ConnectionMode, PlayerProfile } from '../types/account';
 import { LanguageSwitcher } from './LanguageSwitcher';
@@ -37,6 +38,7 @@ export function MainMenu({
   onOpenAboutMarkOne,
 }: MainMenuProps) {
   const { t } = useLanguage();
+  const { openSheet: openCustomization } = useCustomization();
 
   return (
     <div
@@ -112,6 +114,16 @@ export function MainMenu({
                 {t('common.starsShort')}
               </span>
             </span>
+            <button
+              type="button"
+              onClick={openCustomization}
+              data-testid="open-customization-btn-menu"
+              aria-label={t('custom.openAria')}
+              title={t('custom.openTitle')}
+              className="inline-flex items-center justify-center w-8 h-8 rounded-full bg-white/[0.1] hover:bg-white/[0.16] border border-white/15 text-amber-300 transition-all duration-200 active:scale-[0.95] shrink-0 cursor-pointer"
+            >
+              <Palette className="w-4 h-4" />
+            </button>
             <LanguageSwitcher compact />
           </div>
         </div>

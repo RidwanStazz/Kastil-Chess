@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  buildInviteRoomUrl,
+  buildSearchWithoutRoomParam,
+  extractInviteRoomCodeFromSearch,
   generateRoomCode,
   getOpponentInfoInRoom,
   getPlayerColorInRoom,
@@ -17,6 +20,19 @@ test('room code generation and normalization work cleanly', () => {
   assert.equal(isValidRoomCode(code), true);
   assert.equal(normalizeRoomCode(' kst-842! '), 'KST842');
   assert.equal(isValidRoomCode('KST84'), false);
+});
+
+test('invite deep-link URL builder and ?room= parser work safely', () => {
+  assert.equal(
+    buildInviteRoomUrl('https://kastil.pages.dev/', 'kst842'),
+    'https://kastil.pages.dev/?room=KST842'
+  );
+  assert.equal(extractInviteRoomCodeFromSearch('?room=ab12cd'), 'AB12CD');
+  assert.equal(extractInviteRoomCodeFromSearch('?foo=1&room=kst-842'), 'KST842');
+  assert.equal(extractInviteRoomCodeFromSearch('?room=123'), null);
+  assert.equal(extractInviteRoomCodeFromSearch('?foo=bar'), null);
+  assert.equal(buildSearchWithoutRoomParam('?room=KST842'), '');
+  assert.equal(buildSearchWithoutRoomParam('?foo=1&room=KST842&bar=2'), '?foo=1&bar=2');
 });
 
 test('parseLastMoveJson validates coordinates and promotion pieces safely', () => {

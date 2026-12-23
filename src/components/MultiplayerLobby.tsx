@@ -9,12 +9,16 @@ import {
   PlusCircle,
   RefreshCw,
   Settings,
+  Share2,
   Shuffle,
   Users,
   XCircle,
 } from 'lucide-react';
 import { formatShortElo } from '../game/accountLogic';
-import { normalizeRoomCode } from '../game/multiplayerLogic';
+import {
+  buildInviteRoomUrl,
+  normalizeRoomCode,
+} from '../game/multiplayerLogic';
 import { translateServiceMessage } from '../i18n/i18nLogic';
 import { useLanguage } from '../i18n/LanguageContext';
 import type { ConnectionMode, PlayerProfile } from '../types/account';
@@ -30,6 +34,7 @@ interface MultiplayerLobbyProps {
   openRooms: MultiplayerRoom[];
   openRoomsLoading: boolean;
   actionLoading: boolean;
+  autoJoinRoomCode?: string | null;
   error: string | null;
   onBack: () => void;
   onOpenServerSettings: () => void;
@@ -48,6 +53,7 @@ export function MultiplayerLobby({
   openRooms,
   openRoomsLoading,
   actionLoading,
+  autoJoinRoomCode = null,
   error,
   onBack,
   onOpenServerSettings,
@@ -62,18 +68,60 @@ export function MultiplayerLobby({
   const [colorPref, setColorPref] = useState<ColorPreference>('w');
   const [joinCode, setJoinCode] = useState('');
   const [copied, setCopied] = useState(false);
+  const [inviteToastVisible, setInviteToastVisible] = useState(false);
+
+  const copyTextWithFallback = async (text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      try {
+        const el = document.createElement('textarea');
+        el.value = text;
+        el.setAttribute('readonly', '');
+        el.style.position = 'fixed';
+        el.style.opacity = '0';
+        document.body.appendChild(el);
+        el.select();
+        document.execCommand('copy');
+        document.body.removeChild(el);
+      } catch {
+        // Ignore clipboard errors in tightly restricted WebViews
+      }
+    }
+  };
 
   const handleCopyCode = async () => {
     if (!waitingRoom) return;
-    try {
-      await navigator.clipboard.writeText(waitingRoom.roomCode);
-      setCopied(true);
-      globalThis.setTimeout(() => setCopied(false), 1800);
-    } catch {
-      // Fallback silently if clipboard API is blocked in WebView
-      setCopied(true);
-      globalThis.setTimeout(() => setCopied(false), 1800);
+    await copyTextWithFallback(waitingRoom.roomCode);
+    setCopied(true);
+    globalThis.setTimeout(() => setCopied(false), 1800);
+  };
+
+  const handleShareInvite = async () => {
+    if (!waitingRoom) return;
+    const inviteUrl = buildInviteRoomUrl(window.location.origin, waitingRoom.roomCode);
+    const shareTitle = t('mp.shareInviteTitle');
+    const shareText = t('mp.shareInviteText');
+
+    if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+      try {
+        await navigator.share({
+          title: shareTitle,
+          text: shareText,
+          url: inviteUrl,
+        });
+        return;
+      } catch (err) {
+        if (err instanceof DOMException && err.name === 'AbortError') {
+          return;
+        }
+        // Fallback to clipboard copy if share fails unexpectedly
+      }
     }
+
+    await copyTextWithFallback(inviteUrl);
+    setInviteToastVisible(true);
+    globalThis.setTimeout(() => setInviteToastVisible(false), 2600);
   };
 
   const handleJoinSubmit = (e: FormEvent) => {
@@ -190,9 +238,21 @@ export function MultiplayerLobby({
             </div>
           )}
 
+          {autoJoinRoomCode && (
+            <div
+              role="status"
+              data-testid="auto-join-banner"
+              className="flex items-center justify-center gap-2.5 rounded-2xl backdrop-blur-md bg-amber-400/14 border border-amber-300/35 px-4 py-3 text-xs sm:text-sm font-semibold text-amber-200 shadow-lg"
+            >
+              <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+              <span>{t('mp.joiningRoomStatus', { code: autoJoinRoomCode })}</span>
+            </div>
+          )}
+
           {localizedError && (
             <div
               role="alert"
+              data-testid="multiplayer-error-alert"
               className="rounded-2xl bg-rose-500/18 border border-rose-400/35 px-4 py-2.5 text-xs font-medium text-rose-200"
             >
               {localizedError}
@@ -241,15 +301,26 @@ export function MultiplayerLobby({
                 </span>
               </div>
 
-              <div className="mt-6 flex flex-col sm:flex-row items-center justify-center gap-2.5">
+              <div className="mt-6 flex flex-col sm:flex-row sm:flex-wrap items-center justify-center gap-2.5">
                 <button
                   type="button"
-                  onClick={handleCopyCode}
+                  onClick={() => void handleShareInvite()}
+                  data-testid="share-invite-btn"
                   className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-3 rounded-full font-display font-bold text-sm bg-gradient-to-b from-amber-300 to-amber-400 text-slate-950 hover:from-amber-200 hover:to-amber-300 shadow-[0_10px_24px_-8px_rgba(245,185,66,0.55)] transition-all active:scale-[0.98] cursor-pointer"
+                >
+                  <Share2 className="w-4 h-4" />
+                  <span>{t('mp.shareInviteBtn')}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => void handleCopyCode()}
+                  data-testid="copy-room-code-btn"
+                  className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-5 py-3 rounded-full text-sm font-semibold bg-white/12 hover:bg-white/18 border border-white/20 text-white transition-all active:scale-[0.98] cursor-pointer"
                 >
                   {copied ? (
                     <>
-                      <Check className="w-4 h-4" />
+                      <Check className="w-4 h-4 text-emerald-300" />
                       <span>{t('mp.copied')}</span>
                     </>
                   ) : (
@@ -472,6 +543,18 @@ export function MultiplayerLobby({
           )}
         </div>
       </main>
+
+      {/* Invite Link Copied Toast */}
+      {inviteToastVisible && (
+        <div
+          role="status"
+          data-testid="invite-copied-toast"
+          className="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 safe-area-bottom inline-flex items-center gap-2 rounded-full backdrop-blur-xl bg-[#162034]/95 border border-amber-300/45 px-5 py-2.5 text-xs sm:text-sm font-semibold text-white shadow-[0_18px_42px_-12px_rgba(0,0,0,0.8)] animate-modal-pop whitespace-nowrap"
+        >
+          <Check className="w-4 h-4 text-emerald-300 shrink-0" />
+          <span>{t('mp.inviteLinkCopied')}</span>
+        </div>
+      )}
     </div>
   );
 }

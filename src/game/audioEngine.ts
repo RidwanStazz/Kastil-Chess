@@ -1,4 +1,5 @@
 import type { ImpactTier } from '../types/chess';
+import type { CaptureFxId } from './themeConfig';
 
 /**
  * Procedural Web Audio API synthesizer for chess feedback.
@@ -8,6 +9,7 @@ class ChessAudioEngine {
   private ctx: AudioContext | null = null;
   private noiseBuffer: AudioBuffer | null = null;
   private enabled = true;
+  private captureFxStyle: CaptureFxId = 'gold-slash';
 
   public setEnabled(next: boolean): void {
     this.enabled = next;
@@ -15,6 +17,14 @@ class ChessAudioEngine {
 
   public isEnabled(): boolean {
     return this.enabled;
+  }
+
+  public setCaptureFxStyle(style: CaptureFxId): void {
+    this.captureFxStyle = style;
+  }
+
+  public getCaptureFxStyle(): CaptureFxId {
+    return this.captureFxStyle;
   }
 
   private ensureContext(): AudioContext | null {
@@ -136,16 +146,128 @@ class ChessAudioEngine {
     }, 95);
   }
 
-  public playCapture(tier: ImpactTier): void {
+  public playCapture(tier: ImpactTier, styleOverride?: CaptureFxId): void {
     const ctx = this.ensureContext();
     if (!ctx) return;
     const now = ctx.currentTime;
+    const style = styleOverride ?? this.captureFxStyle;
 
     const power =
       tier === 'critical' ? 1.0 : tier === 'heavy' ? 0.85 : tier === 'medium' ? 0.68 : 0.52;
     const decay =
       tier === 'critical' ? 0.38 : tier === 'heavy' ? 0.28 : tier === 'medium' ? 0.21 : 0.16;
 
+    if (style === 'cyber-lightning') {
+      // Electric arc zap + crackling highpass noise + punchy sub
+      const sub = ctx.createOscillator();
+      const subGain = ctx.createGain();
+      sub.type = 'triangle';
+      sub.frequency.setValueAtTime(this.jitter(210, 0.05), now);
+      sub.frequency.exponentialRampToValueAtTime(52, now + decay * 0.85);
+      subGain.gain.setValueAtTime(0.001, now);
+      subGain.gain.linearRampToValueAtTime(0.32 * power, now + 0.004);
+      subGain.gain.exponentialRampToValueAtTime(0.001, now + decay * 0.85);
+      sub.connect(subGain);
+      subGain.connect(ctx.destination);
+      sub.start(now);
+      sub.stop(now + decay);
+
+      const zap = ctx.createOscillator();
+      const zapFilter = ctx.createBiquadFilter();
+      const zapGain = ctx.createGain();
+      zap.type = 'square';
+      zap.frequency.setValueAtTime(this.jitter(1980, 0.08), now);
+      zap.frequency.exponentialRampToValueAtTime(340, now + 0.11);
+      zap.frequency.exponentialRampToValueAtTime(1180, now + 0.15);
+      zap.frequency.exponentialRampToValueAtTime(180, now + decay * 0.9);
+      zapFilter.type = 'bandpass';
+      zapFilter.frequency.setValueAtTime(2400, now);
+      zapFilter.Q.setValueAtTime(2.2, now);
+      zapGain.gain.setValueAtTime(0.001, now);
+      zapGain.gain.linearRampToValueAtTime(0.14 * power, now + 0.005);
+      zapGain.gain.exponentialRampToValueAtTime(0.001, now + decay * 0.95);
+      zap.connect(zapFilter);
+      zapFilter.connect(zapGain);
+      zapGain.connect(ctx.destination);
+      zap.start(now);
+      zap.stop(now + decay);
+
+      if (this.noiseBuffer) {
+        const crackle = ctx.createBufferSource();
+        crackle.buffer = this.noiseBuffer;
+        const hp = ctx.createBiquadFilter();
+        hp.type = 'highpass';
+        hp.frequency.setValueAtTime(3200, now);
+        const cGain = ctx.createGain();
+        cGain.gain.setValueAtTime(0.001, now);
+        cGain.gain.linearRampToValueAtTime(0.24 * power, now + 0.003);
+        cGain.gain.exponentialRampToValueAtTime(0.001, now + decay * 0.72);
+        crackle.connect(hp);
+        hp.connect(cGain);
+        cGain.connect(ctx.destination);
+        crackle.start(now);
+        crackle.stop(now + decay * 0.78);
+      }
+      return;
+    }
+
+    if (style === 'crimson-impact') {
+      // Heavy volcanic shockwave boom + fiery roar
+      const sub = ctx.createOscillator();
+      const subGain = ctx.createGain();
+      sub.type = 'sine';
+      const baseFreq = tier === 'critical' ? 112 : tier === 'heavy' ? 128 : 146;
+      sub.frequency.setValueAtTime(this.jitter(baseFreq, 0.04), now);
+      sub.frequency.exponentialRampToValueAtTime(28, now + decay * 1.25);
+      subGain.gain.setValueAtTime(0.001, now);
+      subGain.gain.linearRampToValueAtTime(0.5 * power, now + 0.008);
+      subGain.gain.exponentialRampToValueAtTime(0.001, now + decay * 1.28);
+      sub.connect(subGain);
+      subGain.connect(ctx.destination);
+      sub.start(now);
+      sub.stop(now + decay * 1.32);
+
+      if (this.noiseBuffer) {
+        const roar = ctx.createBufferSource();
+        roar.buffer = this.noiseBuffer;
+        const lp = ctx.createBiquadFilter();
+        lp.type = 'lowpass';
+        lp.frequency.setValueAtTime(980, now);
+        lp.frequency.exponentialRampToValueAtTime(190, now + decay * 1.15);
+        lp.Q.setValueAtTime(2.0, now);
+        const rGain = ctx.createGain();
+        rGain.gain.setValueAtTime(0.001, now);
+        rGain.gain.linearRampToValueAtTime(0.32 * power, now + 0.006);
+        rGain.gain.exponentialRampToValueAtTime(0.001, now + decay * 1.15);
+        roar.connect(lp);
+        lp.connect(rGain);
+        rGain.connect(ctx.destination);
+        roar.start(now);
+        roar.stop(now + decay * 1.2);
+      }
+
+      // Ember sizzle shimmer
+      const sizzle = ctx.createOscillator();
+      const sGain = ctx.createGain();
+      sizzle.type = 'sawtooth';
+      const sFilter = ctx.createBiquadFilter();
+      sFilter.type = 'bandpass';
+      sFilter.frequency.setValueAtTime(640, now);
+      sFilter.frequency.exponentialRampToValueAtTime(220, now + 0.24);
+      sizzle.frequency.setValueAtTime(240, now);
+      sizzle.frequency.exponentialRampToValueAtTime(90, now + 0.24);
+      sGain.gain.setValueAtTime(0.001, now);
+      sGain.gain.linearRampToValueAtTime(0.11 * power, now + 0.01);
+      sGain.gain.exponentialRampToValueAtTime(0.001, now + 0.26);
+      sizzle.connect(sFilter);
+      sFilter.connect(sGain);
+      sGain.connect(ctx.destination);
+      sizzle.start(now);
+      sizzle.stop(now + 0.28);
+      return;
+    }
+
+    // Default: Gold Slash
     // 1. Sub-bass impact punch
     const sub = ctx.createOscillator();
     const subGain = ctx.createGain();
