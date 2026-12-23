@@ -2,7 +2,7 @@
   "id": "/",
   "name": "Kastil Chess",
   "short_name": "Kastil Chess",
-  "description": "Arena catur kompetitif modern dengan animasi benturan 2D, AI Campaign berjenjang, dan Multiplayer Online.",
+  "description": "Arena catur kompetitif modern by Mark One dengan animasi benturan 2D, AI Campaign berjenjang, dan Multiplayer Online.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

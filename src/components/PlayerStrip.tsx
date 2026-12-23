@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { AlertTriangle, Crown, Loader2 } from 'lucide-react';
+import { useLanguage } from '../i18n/LanguageContext';
 import type { AvatarId } from '../types/account';
 import type { PieceColor, PieceType } from '../types/chess';
 import { ChessPieceSvg } from './ChessPieceSvg';
@@ -34,6 +35,7 @@ export function PlayerStrip({
   isThinking = false,
   activeStatusText,
 }: PlayerStripProps) {
+  const { t } = useLanguage();
   const capturedColor: PieceColor = color === 'w' ? 'b' : 'w';
   const [imgError, setImgError] = useState(false);
 
@@ -86,14 +88,14 @@ export function PlayerStrip({
             {isWinner && (
               <span className="inline-flex items-center gap-1 rounded-full bg-amber-400/20 border border-amber-300/35 px-2 py-0.5 text-[11px] font-semibold text-amber-300 whitespace-nowrap">
                 <Crown className="w-3 h-3" />
-                Menang
+                {t('arena.wonBadge')}
               </span>
             )}
 
             {!isWinner && isInCheck && (
               <span className="inline-flex items-center gap-1 rounded-full bg-rose-500/20 border border-rose-400/40 px-2 py-0.5 text-[11px] font-semibold text-rose-300 whitespace-nowrap">
                 <AlertTriangle className="w-3 h-3" />
-                Skak!
+                {t('arena.check')}
               </span>
             )}
 
@@ -103,13 +105,13 @@ export function PlayerStrip({
                 className="inline-flex items-center gap-1 rounded-full bg-amber-400/15 border border-amber-300/30 px-2 py-0.5 text-[11px] font-medium text-amber-300 whitespace-nowrap"
               >
                 <Loader2 className="w-3 h-3 animate-spin" />
-                AI sedang berpikir...
+                {t('arena.aiThinking')}
               </span>
             )}
 
             {!isWinner && !isInCheck && !isThinking && isActive && (
               <span className="text-xs font-semibold text-amber-300 whitespace-nowrap">
-                • {activeStatusText ?? 'Giliran'}
+                • {activeStatusText ?? t('arena.turnBadge')}
               </span>
             )}
           </div>
@@ -118,7 +120,7 @@ export function PlayerStrip({
           <div className="flex items-center gap-0.5 min-h-[20px] mt-0.5 overflow-hidden">
             {capturedPieces.length === 0 ? (
               <span className="text-[11px] text-slate-400 whitespace-nowrap">
-                Belum ada tangkapan
+                {t('arena.noCaptures')}
               </span>
             ) : (
               <>

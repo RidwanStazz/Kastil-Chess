@@ -2,6 +2,9 @@ import { useState } from 'react';
 import { ChevronLeft, Lock, Play, Shuffle, Star, Trophy } from 'lucide-react';
 import { CAMPAIGN_STAGES } from '../game/campaignConfig';
 import { getCampaignSummaryStats } from '../game/progressStore';
+import { useLanguage } from '../i18n/LanguageContext';
+import { getDifficultyTranslation } from '../i18n/i18nLogic';
+import type { TranslationKey } from '../i18n/types';
 import type {
   CampaignProgressState,
   CampaignStageConfig,
@@ -81,6 +84,7 @@ export function CampaignSelect({
   onBack,
   onStartStage,
 }: CampaignSelectProps) {
+  const { lang, t } = useLanguage();
   const stats = getCampaignSummaryStats(progress);
   const [selectedStageId, setSelectedStageId] = useState<number>(() => {
     const rec = progress.stages[initialStageId];
@@ -114,17 +118,17 @@ export function CampaignSelect({
             <button
               type="button"
               onClick={onBack}
-              aria-label="Kembali ke menu utama"
+              aria-label={t('common.backToMenuAria')}
               className="inline-flex items-center gap-1 rounded-full bg-white/10 hover:bg-white/15 border border-white/15 px-3 sm:px-4 py-1.5 text-xs sm:text-sm font-medium text-white transition-all duration-200 active:scale-[0.98] whitespace-nowrap cursor-pointer"
             >
               <ChevronLeft className="w-4 h-4 -ml-1 shrink-0" />
-              <span className="hidden sm:inline">Menu Utama</span>
-              <span className="sm:hidden">Menu</span>
+              <span className="hidden sm:inline">{t('common.menuMain')}</span>
+              <span className="sm:hidden">{t('common.menuShort')}</span>
             </button>
           </div>
 
           <h1 className="font-display font-bold text-sm sm:text-base tracking-tight text-white whitespace-nowrap text-center">
-            Campaign VS AI
+            {t('campaign.title')}
           </h1>
 
           <div className="flex items-center justify-end gap-1.5 sm:gap-2">
@@ -133,14 +137,18 @@ export function CampaignSelect({
               <span>
                 {stats.clearedCount}/{stats.totalStages}
               </span>
-              <span className="hidden sm:inline font-medium text-slate-300/85">Selesai</span>
+              <span className="hidden sm:inline font-medium text-slate-300/85">
+                {t('common.clearedShort')}
+              </span>
             </span>
             <span className="inline-flex items-center gap-1 rounded-full bg-white/10 border border-white/10 px-2.5 sm:px-3 py-1 text-[11px] sm:text-xs font-semibold text-slate-100 tabular-nums whitespace-nowrap">
               <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-400 shrink-0" />
               <span>
                 {stats.totalStars}/{stats.maxStars}
               </span>
-              <span className="hidden sm:inline font-medium text-slate-300/85">Bintang</span>
+              <span className="hidden sm:inline font-medium text-slate-300/85">
+                {t('common.starsShort')}
+              </span>
             </span>
           </div>
         </div>
@@ -151,7 +159,7 @@ export function CampaignSelect({
         <div className="max-w-2xl mx-auto">
           <div className="mb-4 px-1">
             <p className="text-sm text-slate-300/80">
-              Pilih lawan AI untuk memulai duel. Menangkan setiap stage untuk membuka tantangan berikutnya.
+              {t('campaign.subtitle')}
             </p>
           </div>
 
@@ -161,6 +169,8 @@ export function CampaignSelect({
               const unlocked = Boolean(rec?.unlocked);
               const isSelected = selectedStage.id === stage.id;
               const stars = rec?.stars ?? 0;
+              const diffLabel = getDifficultyTranslation(lang, stage.id);
+              const stageDesc = t(`campaign.stage${stage.id}.desc` as TranslationKey);
 
               return (
                 <button
@@ -169,7 +179,11 @@ export function CampaignSelect({
                   data-stage-card={stage.id}
                   disabled={!unlocked}
                   onClick={() => setSelectedStageId(stage.id)}
-                  aria-label={`Stage ${stage.id}: ${stage.name}${unlocked ? '' : ' (Terkunci)'}`}
+                  aria-label={
+                    unlocked
+                      ? t('campaign.stageUnlockedAria', { id: stage.id, name: stage.name })
+                      : t('campaign.stageLockedAria', { id: stage.id, name: stage.name })
+                  }
                   aria-pressed={isSelected}
                   className={`w-full text-left rounded-3xl backdrop-blur-md p-4 shadow-lg transition-all duration-200 active:scale-[0.98] ${
                     !unlocked
@@ -182,13 +196,13 @@ export function CampaignSelect({
                   {/* Top Row: Pill Stage Badge + Stars / Lock Icon */}
                   <div className="flex items-center justify-between gap-2 mb-3">
                     <span className="inline-flex items-center rounded-full bg-white/10 border border-white/10 px-3 py-0.5 text-xs font-medium text-slate-200 tabular-nums whitespace-nowrap">
-                      Stage {stage.id} • {stage.difficultyLabel} • ~{stage.ratingEstimate} ELO
+                      Stage {stage.id} • {diffLabel} • ~{stage.ratingEstimate} {t('common.elo')}
                     </span>
 
                     {unlocked ? (
                       <div
                         className="flex items-center gap-0.5 shrink-0"
-                        aria-label={`${stars} dari 3 bintang`}
+                        aria-label={t('campaign.starsAria', { stars })}
                       >
                         {[1, 2, 3].map((n) => (
                           <Star
@@ -228,7 +242,10 @@ export function CampaignSelect({
                           rec &&
                           (rec.wins > 0 || rec.draws > 0 || rec.losses > 0) && (
                             <span className="text-[11px] font-mono tabular-nums text-slate-300/80 whitespace-nowrap shrink-0">
-                              {rec.wins}M · {rec.draws}S · {rec.losses}K
+                              {rec.wins}
+                              {t('common.winsShort')} · {rec.draws}
+                              {t('common.drawsShort')} · {rec.losses}
+                              {t('common.lossesShort')}
                             </span>
                           )}
                       </div>
@@ -238,7 +255,7 @@ export function CampaignSelect({
                           unlocked ? 'text-slate-300/80' : 'text-slate-400/75'
                         }`}
                       >
-                        {stage.description}
+                        {stageDesc}
                       </p>
 
                       {/* Bottom row: Difficulty Meter + Unlock Hint */}
@@ -260,13 +277,17 @@ export function CampaignSelect({
 
                         {!unlocked ? (
                           <span className="text-[11px] font-medium text-slate-400 whitespace-nowrap">
-                            Menangkan Stage {stage.id - 1}
+                            {t('campaign.lockedBadge')} · {t('campaign.winPreviousStage', { prev: stage.id - 1 })}
                           </span>
                         ) : isSelected ? (
                           <span className="text-[11px] font-semibold text-amber-300 whitespace-nowrap">
-                            Dipilih
+                            {t('campaign.selected')}
                           </span>
-                        ) : null}
+                        ) : (
+                          <span className="text-[11px] font-medium text-emerald-300/85 whitespace-nowrap">
+                            {t('campaign.unlockedBadge')}
+                          </span>
+                        )}
                       </div>
                     </div>
                   </div>
@@ -283,7 +304,7 @@ export function CampaignSelect({
           {/* iOS Segmented Pill Color Selector */}
           <div className="flex items-center justify-between sm:justify-start gap-2.5">
             <span className="text-xs font-medium text-slate-300/80 whitespace-nowrap hidden md:inline">
-              Warna bidak:
+              {t('campaign.pieceColorLabel')}
             </span>
             <div className="flex-1 sm:flex-initial grid grid-cols-3 gap-1 p-1 rounded-full bg-white/[0.08] border border-white/12">
               <button
@@ -299,7 +320,7 @@ export function CampaignSelect({
                 <span className="w-4 h-4 shrink-0">
                   <ChessPieceSvg type="k" color="w" className="w-full h-full" />
                 </span>
-                Putih
+                {t('common.white')}
               </button>
 
               <button
@@ -315,7 +336,7 @@ export function CampaignSelect({
                 <span className="w-4 h-4 shrink-0">
                   <ChessPieceSvg type="k" color="b" className="w-full h-full" />
                 </span>
-                Hitam
+                {t('common.black')}
               </button>
 
               <button
@@ -329,7 +350,7 @@ export function CampaignSelect({
                 }`}
               >
                 <Shuffle className="w-3.5 h-3.5 shrink-0" />
-                Acak
+                {t('common.random')}
               </button>
             </div>
           </div>
@@ -342,7 +363,7 @@ export function CampaignSelect({
             className="inline-flex items-center justify-center gap-2 px-7 py-3 rounded-full font-display font-bold text-sm sm:text-[15px] bg-gradient-to-b from-amber-300 to-amber-400 text-slate-950 hover:from-amber-200 hover:to-amber-300 shadow-[0_10px_28px_-8px_rgba(245,185,66,0.65),inset_0_1px_0_rgba(255,255,255,0.65)] disabled:opacity-40 disabled:cursor-not-allowed transition-all duration-200 active:scale-[0.98] whitespace-nowrap cursor-pointer"
           >
             <Play className="w-4 h-4 fill-current shrink-0" />
-            <span>Mulai Stage {selectedStage.id}</span>
+            <span>{t('campaign.startStage', { id: selectedStage.id })}</span>
           </button>
         </div>
       </footer>

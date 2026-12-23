@@ -1,7 +1,9 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
-import { COLOR_NAMES_ID, PIECE_NAMES_ID, squareToGrid } from '../game/chessRules';
+import { squareToGrid } from '../game/chessRules';
 import { ImpactCanvasEngine } from '../game/impactCanvas';
 import type { ImpactTriggerPayload } from '../hooks/useChessGame';
+import { useLanguage } from '../i18n/LanguageContext';
+import type { TranslationKey } from '../i18n/types';
 import type {
   ActiveSlideAnimation,
   BoardCell,
@@ -102,6 +104,7 @@ function ChessBoardBase({
   interactive,
   onSquareClick,
 }: ChessBoardProps) {
+  const { t } = useLanguage();
   const shakeWrapRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const engineRef = useRef<ImpactCanvasEngine | null>(null);
@@ -113,7 +116,7 @@ function ChessBoardBase({
   // Build quick lookup map for legal targets
   const legalMap = useMemo(() => {
     const map = new Map<string, LegalTarget>();
-    for (const t of legalTargets) map.set(t.to, t);
+    for (const target of legalTargets) map.set(target.to, target);
     return map;
   }, [legalTargets]);
 
@@ -226,7 +229,7 @@ function ChessBoardBase({
           <div
             className="grid grid-cols-8 grid-rows-8 w-full h-full"
             role="grid"
-            aria-label="Papan catur"
+            aria-label={t('board.ariaLabel')}
             data-testid="chess-board-grid"
           >
             {cells.map((cell, index) => {
@@ -250,12 +253,14 @@ function ChessBoardBase({
               const showFileLabel = row === 7;
 
               const pieceDesc = cell.piece
-                ? `${COLOR_NAMES_ID[cell.piece.color]} ${PIECE_NAMES_ID[cell.piece.type]}`
-                : 'kosong';
+                ? `${t(cell.piece.color === 'w' ? 'common.white' : 'common.black')} ${t(
+                    `piece.${cell.piece.type}` as TranslationKey
+                  )}`
+                : t('board.empty');
               const statusSuffix = legal
                 ? legal.isCapture
-                  ? ', bisa dimakan'
-                  : ', langkah legal'
+                  ? t('board.capturable')
+                  : t('board.legalMove')
                 : '';
 
               return (

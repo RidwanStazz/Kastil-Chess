@@ -1,10 +1,12 @@
 import { useState } from 'react';
 import { Download, PlusSquare, Share, Smartphone, X } from 'lucide-react';
 import { usePWAInstall } from '../hooks/usePWAInstall';
+import { useLanguage } from '../i18n/LanguageContext';
 
 export function PWAInstallBanner() {
   const { installMode, promptNativeInstall } = usePWAInstall();
   const [showIOSGuide, setShowIOSGuide] = useState(false);
+  const { t } = useLanguage();
 
   if (installMode === 'hidden') {
     return null;
@@ -29,15 +31,15 @@ export function PWAInstallBanner() {
         <div className="flex items-center gap-3 min-w-0">
           <img
             src="/icon-192.png"
-            alt="Ikon Kastil Chess"
+            alt={t('pwa.iconAlt')}
             className="w-10 h-10 rounded-2xl border border-amber-300/35 shadow-sm shrink-0 object-cover"
           />
           <div className="min-w-0">
             <p className="text-sm font-bold text-white truncate">
-              Instal Aplikasi (WebAPK)
+              {t('pwa.title')}
             </p>
             <p className="text-xs text-slate-300/80 truncate">
-              Main layar penuh langsung dari layar utama HP.
+              {t('pwa.subtitle')}
             </p>
           </div>
         </div>
@@ -49,7 +51,7 @@ export function PWAInstallBanner() {
           className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full font-display font-bold text-xs bg-gradient-to-b from-amber-300 to-amber-400 text-slate-950 hover:from-amber-200 hover:to-amber-300 shadow-[0_8px_20px_-6px_rgba(245,185,66,0.55)] transition-all duration-200 active:scale-[0.98] whitespace-nowrap cursor-pointer shrink-0"
         >
           <Download className="w-3.5 h-3.5" />
-          <span>Instal</span>
+          <span>{t('pwa.installBtn')}</span>
         </button>
       </div>
 
@@ -58,7 +60,7 @@ export function PWAInstallBanner() {
           className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/65 backdrop-blur-md"
           role="dialog"
           aria-modal="true"
-          aria-label="Panduan Instal di iPhone dan iPad"
+          aria-label={t('pwa.iosModalAria')}
           data-testid="ios-install-guide-modal"
           onClick={() => setShowIOSGuide(false)}
         >
@@ -73,17 +75,17 @@ export function PWAInstallBanner() {
                 </div>
                 <div>
                   <h2 className="font-display font-bold text-base text-white tracking-tight">
-                    Instal di iOS Safari
+                    {t('pwa.iosTitle')}
                   </h2>
                   <p className="text-xs text-slate-300/75">
-                    Tambahkan Kastil Chess ke Layar Utama
+                    {t('pwa.iosSubtitle')}
                   </p>
                 </div>
               </div>
               <button
                 type="button"
                 onClick={() => setShowIOSGuide(false)}
-                aria-label="Tutup panduan instalasi iOS"
+                aria-label={t('pwa.iosCloseAria')}
                 className="flex items-center justify-center w-8 h-8 rounded-full bg-white/10 hover:bg-white/16 border border-white/12 text-slate-200 transition-all cursor-pointer shrink-0"
               >
                 <X className="w-4 h-4" />
@@ -92,22 +94,24 @@ export function PWAInstallBanner() {
 
             <div className="rounded-2xl bg-white/[0.06] border border-white/10 p-4 space-y-3 text-sm text-slate-100">
               <p className="leading-relaxed">
-                Tap tombol <strong className="text-amber-300">Share</strong> (kotak panah ke atas){' '}
-                <span aria-hidden="true">→</span> Pilih{' '}
-                <strong className="text-white">&apos;Tambah ke Layar Utama&apos;</strong>.
+                {t('pwa.iosStepPrefix')}{' '}
+                <strong className="text-amber-300">{t('pwa.iosShareWord')}</strong>{' '}
+                {t('pwa.iosShareHint')} <span aria-hidden="true">→</span>{' '}
+                {t('pwa.iosChooseWord')}{' '}
+                <strong className="text-white">&apos;{t('pwa.iosAddHomeWord')}&apos;</strong>.
               </p>
 
               <div className="flex items-center justify-center gap-3 pt-1 text-xs text-slate-300/85">
                 <span className="inline-flex items-center gap-1.5 rounded-xl bg-white/10 border border-white/12 px-2.5 py-1.5">
                   <Share className="w-4 h-4 text-sky-300" />
-                  <span>Share</span>
+                  <span>{t('pwa.iosShareWord')}</span>
                 </span>
                 <span aria-hidden="true" className="text-slate-400">
                   →
                 </span>
                 <span className="inline-flex items-center gap-1.5 rounded-xl bg-white/10 border border-white/12 px-2.5 py-1.5">
                   <PlusSquare className="w-4 h-4 text-amber-300" />
-                  <span>Tambah ke Layar Utama</span>
+                  <span>{t('pwa.iosAddHomeWord')}</span>
                 </span>
               </div>
             </div>
@@ -117,7 +121,7 @@ export function PWAInstallBanner() {
               onClick={() => setShowIOSGuide(false)}
               className="mt-4 w-full py-2.5 rounded-full font-display font-bold text-sm bg-gradient-to-b from-amber-300 to-amber-400 text-slate-950 hover:from-amber-200 hover:to-amber-300 transition-all active:scale-[0.98] cursor-pointer"
             >
-              Mengerti
+              {t('pwa.iosUnderstand')}
             </button>
           </div>
         </div>

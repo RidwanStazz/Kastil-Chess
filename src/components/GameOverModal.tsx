@@ -1,7 +1,9 @@
 import { ArrowRight, Crown, Handshake, Home, RotateCcw, Star, TrendingUp, Undo2 } from 'lucide-react';
 import { getNextStageId } from '../game/campaignConfig';
-import { getOutcomeLabelId } from '../game/chessRules';
+import { useLanguage } from '../i18n/LanguageContext';
+import { getOutcomeTranslation } from '../i18n/i18nLogic';
 import type { GameEndSnapshot } from '../types/chess';
+import { MarkOneWatermark } from './MarkOneBrand';
 
 interface GameOverModalProps {
   snapshot: GameEndSnapshot;
@@ -20,6 +22,7 @@ export function GameOverModal({
   onBackToLobby,
   onUndo,
 }: GameOverModalProps) {
+  const { lang, t } = useLanguage();
   const isCampaign = snapshot.mode === 'ai' && Boolean(snapshot.stageId);
   const isOnline = snapshot.mode === 'online';
   const playerWonOnline = Boolean(
@@ -34,35 +37,42 @@ export function GameOverModal({
   const isCheckmate = snapshot.outcome === 'checkmate';
   const isResign = snapshot.outcome === 'resign';
 
+  const outcomeReason = getOutcomeTranslation(lang, snapshot.outcome, snapshot.winner);
+
   const titleText = playerWonCampaign
-    ? 'Stage Cleared!'
+    ? t('gameover.stageCleared')
     : playerWonOnline
-      ? 'Menang!'
+      ? t('gameover.win')
       : playerLostOnline
-        ? 'Kalah'
+        ? t('gameover.loss')
         : isCampaign && snapshot.winner && snapshot.winner !== snapshot.playerColor
-          ? 'Kalah'
+          ? t('gameover.loss')
           : isCheckmate
-            ? 'Skakmat!'
+            ? t('gameover.checkmate')
             : isResign
-              ? 'Permainan Berakhir'
-              : 'Pertandingan Seri';
+              ? t('gameover.ended')
+              : t('gameover.draw');
+
+  const winnerColorLabel = t(snapshot.winner === 'w' ? 'common.white' : 'common.black');
 
   const subtitleText = playerWonCampaign
     ? snapshot.newlyUnlockedStageId
-      ? `Stage Berikutnya Terbuka! Kamu mengalahkan ${snapshot.stageName ?? 'AI'}.`
-      : `Kamu kembali menaklukkan ${snapshot.stageName ?? 'AI'}!`
+      ? t('gameover.subNextUnlocked', { name: snapshot.stageName ?? 'AI' })
+      : t('gameover.subReclaimed', { name: snapshot.stageName ?? 'AI' })
     : isOnline
       ? snapshot.winner === null
-        ? 'Pertandingan online berakhir seri.'
+        ? t('gameover.subOnlineDraw')
         : playerWonOnline
-          ? `Kamu memenangkan duel online (${getOutcomeLabelId(snapshot.outcome, snapshot.winner)})`
-          : `Lawan memenangkan duel online (${getOutcomeLabelId(snapshot.outcome, snapshot.winner)})`
+          ? t('gameover.subOnlineWin', { reason: outcomeReason })
+          : t('gameover.subOnlineLoss', { reason: outcomeReason })
       : isCampaign && snapshot.winner && snapshot.winner !== snapshot.playerColor
-        ? `${snapshot.stageName ?? 'AI'} memenangkan pertandingan (${getOutcomeLabelId(snapshot.outcome, snapshot.winner)})`
+        ? t('gameover.subAiWin', {
+            name: snapshot.stageName ?? 'AI',
+            reason: outcomeReason,
+          })
         : isCheckmate
-          ? `${snapshot.winner === 'w' ? 'Putih' : 'Hitam'} memenangkan pertandingan`
-          : getOutcomeLabelId(snapshot.outcome, snapshot.winner).replace(/^Seri —\s*/, '');
+          ? t('gameover.subCheckmateWin', { color: winnerColorLabel })
+          : outcomeReason.replace(/^(Seri|Draw) —\s*/i, '');
 
   const fullMoves = Math.ceil(snapshot.totalPlies / 2);
   const stars = snapshot.starsEarned ?? 0;
@@ -72,7 +82,7 @@ export function GameOverModal({
       className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-md"
       role="dialog"
       aria-modal="true"
-      aria-label="Hasil pertandingan"
+      aria-label={t('gameover.ariaLabel')}
       data-testid="gameover-modal"
     >
       <div className="w-full max-w-sm rounded-3xl backdrop-blur-xl bg-[#162034]/88 border border-white/18 p-6 shadow-[0_32px_72px_-16px_rgba(0,0,0,0.8),inset_0_1px_0_rgba(255,255,255,0.22)] text-center animate-modal-pop">
@@ -99,7 +109,7 @@ export function GameOverModal({
         {playerWonCampaign && (
           <div
             className="flex items-center justify-center gap-2 mt-4"
-            aria-label={`Mendapat ${stars} dari 3 bintang`}
+            aria-label={t('gameover.starsEarnedAria', { stars })}
           >
             {[1, 2, 3].map((n) => (
               <Star
@@ -131,7 +141,7 @@ export function GameOverModal({
             >
               <TrendingUp className="w-3.5 h-3.5" />
               <span>
-                {snapshot.eloDelta > 0 ? `+${snapshot.eloDelta}` : snapshot.eloDelta} ELO
+                {snapshot.eloDelta > 0 ? `+${snapshot.eloDelta}` : snapshot.eloDelta} {t('common.elo')}
               </span>
               <span className="text-white/60">→</span>
               <span className="text-white">{snapshot.newElo}</span>
@@ -145,13 +155,13 @@ export function GameOverModal({
             <span className="font-display font-bold text-xl text-white tabular-nums">
               {fullMoves}
             </span>
-            <span className="text-[11px] text-slate-300/75">Langkah</span>
+            <span className="text-[11px] text-slate-300/75">{t('gameover.statMoves')}</span>
           </div>
           <div className="flex flex-col border-x border-white/10">
             <span className="font-display font-bold text-xl text-white tabular-nums">
               {snapshot.totalCaptures}
             </span>
-            <span className="text-[11px] text-slate-300/75">Tangkapan</span>
+            <span className="text-[11px] text-slate-300/75">{t('gameover.statCaptures')}</span>
           </div>
           <div className="flex flex-col">
             <span className="font-display font-bold text-xl text-amber-300 tabular-nums">
@@ -159,7 +169,7 @@ export function GameOverModal({
                 ? '0'
                 : `${snapshot.materialDiff > 0 ? '+' : ''}${snapshot.materialDiff}`}
             </span>
-            <span className="text-[11px] text-slate-300/75">Selisih</span>
+            <span className="text-[11px] text-slate-300/75">{t('gameover.statDiff')}</span>
           </div>
         </div>
 
@@ -171,7 +181,7 @@ export function GameOverModal({
               onClick={() => onNextStage(nextStageId)}
               className="flex items-center justify-center gap-2 w-full py-3 px-5 rounded-full font-bold text-sm bg-gradient-to-b from-amber-300 to-amber-400 text-slate-950 hover:from-amber-200 hover:to-amber-300 shadow-[0_10px_28px_-8px_rgba(245,185,66,0.6),inset_0_1px_0_rgba(255,255,255,0.6)] transition-all duration-200 active:scale-[0.98] cursor-pointer"
             >
-              <span>Lanjut Stage {nextStageId}</span>
+              <span>{t('gameover.nextStage', { id: nextStageId })}</span>
               <ArrowRight className="w-4 h-4" />
             </button>
           )}
@@ -187,7 +197,7 @@ export function GameOverModal({
             }`}
           >
             <RotateCcw className="w-4 h-4" />
-            <span>{isOnline ? 'Main Lagi (Buat Room Baru)' : 'Main Lagi'}</span>
+            <span>{isOnline ? t('gameover.playAgainOnline') : t('gameover.playAgain')}</span>
           </button>
 
           {isOnline ? (
@@ -197,7 +207,7 @@ export function GameOverModal({
               className="flex items-center justify-center gap-1.5 w-full py-2.5 px-3 rounded-full font-medium text-xs bg-white/[0.08] border border-white/10 text-slate-200 hover:bg-white/14 transition-all duration-200 active:scale-[0.98] cursor-pointer"
             >
               <Home className="w-3.5 h-3.5" />
-              <span>Kembali ke Lobby</span>
+              <span>{t('gameover.backToLobby')}</span>
             </button>
           ) : (
             <div className="grid grid-cols-2 gap-2">
@@ -208,7 +218,7 @@ export function GameOverModal({
                 className="flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-full font-medium text-xs bg-white/[0.08] border border-white/10 text-slate-200 hover:bg-white/14 disabled:opacity-35 disabled:cursor-not-allowed transition-all duration-200 active:scale-[0.98] cursor-pointer"
               >
                 <Undo2 className="w-3.5 h-3.5" />
-                <span>Undo</span>
+                <span>{t('arena.undo')}</span>
               </button>
               <button
                 type="button"
@@ -216,11 +226,13 @@ export function GameOverModal({
                 className="flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-full font-medium text-xs bg-white/[0.08] border border-white/10 text-slate-200 hover:bg-white/14 transition-all duration-200 active:scale-[0.98] cursor-pointer"
               >
                 <Home className="w-3.5 h-3.5" />
-                <span>Menu Utama</span>
+                <span>{t('gameover.backToMenu')}</span>
               </button>
             </div>
           )}
         </div>
+
+        <MarkOneWatermark />
       </div>
     </div>
   );

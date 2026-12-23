@@ -15,6 +15,7 @@ import {
   normalizeProgressState,
   saveCampaignProgress,
 } from '../game/progressStore';
+import { resolveInitialLanguage } from '../i18n/i18nLogic';
 import type {
   AuthSessionResult,
   AvatarId,
@@ -582,11 +583,15 @@ export async function loginAsGuest(avatarId: AvatarId = 'iron-pawn'): Promise<Au
 
   detectedMode = 'local';
   const suffix = Math.random().toString(36).slice(2, 6).toUpperCase();
+  const activeLang = resolveInitialLanguage(
+    typeof window !== 'undefined' ? window.localStorage : null,
+    typeof navigator !== 'undefined' ? navigator.language : null
+  );
   const now = new Date().toISOString();
   const profile: PlayerProfile = {
     id: generateLocalId('guest'),
     username: `guest_${suffix.toLowerCase()}`,
-    displayName: `Tamu ${suffix}`,
+    displayName: `${activeLang === 'en' ? 'Guest' : 'Tamu'} ${suffix}`,
     isGuest: true,
     avatarId,
     elo: DEFAULT_PLAYER_ELO,

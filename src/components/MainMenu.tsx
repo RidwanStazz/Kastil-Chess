@@ -1,6 +1,9 @@
 import { ChevronRight, Globe, Star, Swords, Trophy, User, Users } from 'lucide-react';
 import { formatShortElo } from '../game/accountLogic';
+import { useLanguage } from '../i18n/LanguageContext';
 import type { ConnectionMode, PlayerProfile } from '../types/account';
+import { LanguageSwitcher } from './LanguageSwitcher';
+import { MarkOneSignatureBadge } from './MarkOneBrand';
 import { PlayerAvatar } from './PlayerAvatar';
 import { PWAInstallBanner } from './PWAInstallBanner';
 
@@ -16,6 +19,7 @@ interface MainMenuProps {
   onOpenProfile: () => void;
   onOpenMultiplayer: () => void;
   onOpenAuth: () => void;
+  onOpenAboutMarkOne?: () => void;
 }
 
 export function MainMenu({
@@ -30,7 +34,10 @@ export function MainMenu({
   onOpenProfile,
   onOpenMultiplayer,
   onOpenAuth,
+  onOpenAboutMarkOne,
 }: MainMenuProps) {
+  const { t } = useLanguage();
+
   return (
     <div
       className="relative min-h-[100dvh] w-full flex flex-col overflow-x-hidden"
@@ -53,16 +60,20 @@ export function MainMenu({
               type="button"
               onClick={profile ? onOpenProfile : onOpenAuth}
               data-testid="header-profile-chip"
-              aria-label={profile ? `Buka profil ${profile.displayName}` : 'Masuk atau daftar akun'}
+              aria-label={
+                profile
+                  ? t('menu.profileAria', { name: profile.displayName })
+                  : t('menu.authAria')
+              }
               className="inline-flex items-center gap-2 rounded-full bg-white/[0.1] hover:bg-white/[0.16] border border-white/15 pl-1.5 pr-3 py-1 text-xs font-medium text-white transition-all duration-200 active:scale-[0.98] max-w-full cursor-pointer"
             >
               {profile ? (
                 <>
                   <PlayerAvatar avatarId={profile.avatarId} size="xs" />
-                  <span className="truncate max-w-[78px] sm:max-w-[120px] font-semibold">
+                  <span className="truncate max-w-[74px] sm:max-w-[120px] font-semibold">
                     {profile.displayName}
                   </span>
-                  <span className="hidden sm:inline-flex rounded-full bg-amber-400/18 border border-amber-300/30 px-2 py-0.5 text-[10px] font-mono font-bold text-amber-300 tabular-nums shrink-0">
+                  <span className="hidden md:inline-flex rounded-full bg-amber-400/18 border border-amber-300/30 px-2 py-0.5 text-[10px] font-mono font-bold text-amber-300 tabular-nums shrink-0">
                     {formatShortElo(profile.elo)}
                   </span>
                 </>
@@ -71,9 +82,9 @@ export function MainMenu({
                   <span className="flex items-center justify-center w-6 h-6 rounded-full bg-white/12 text-amber-300 shrink-0">
                     <User className="w-3.5 h-3.5" />
                   </span>
-                  <span className="whitespace-nowrap font-semibold">Masuk</span>
-                  <span className="hidden sm:inline text-[11px] text-slate-300/80 whitespace-nowrap">
-                    / Tamu
+                  <span className="whitespace-nowrap font-semibold">{t('menu.signIn')}</span>
+                  <span className="hidden md:inline text-[11px] text-slate-300/80 whitespace-nowrap">
+                    {t('menu.guestSuffix')}
                   </span>
                 </>
               )}
@@ -81,24 +92,27 @@ export function MainMenu({
           </div>
 
           <span className="font-display font-bold text-sm sm:text-base tracking-tight text-white whitespace-nowrap text-center">
-            Kastil Chess
+            {t('app.name')}
           </span>
 
           <div className="flex items-center justify-end gap-1.5 sm:gap-2">
-            <span className="hidden sm:inline-flex items-center gap-1 rounded-full bg-white/10 border border-white/10 px-2.5 sm:px-3 py-1 text-[11px] sm:text-xs font-semibold text-slate-100 tabular-nums whitespace-nowrap">
+            <span className="hidden md:inline-flex items-center gap-1 rounded-full bg-white/10 border border-white/10 px-2.5 sm:px-3 py-1 text-[11px] sm:text-xs font-semibold text-slate-100 tabular-nums whitespace-nowrap">
               <Trophy className="w-3.5 h-3.5 text-amber-400 shrink-0" />
               <span>
                 {clearedStages}/{totalStages}
               </span>
-              <span className="font-medium text-slate-300/85">Selesai</span>
+              <span className="font-medium text-slate-300/85">{t('common.clearedShort')}</span>
             </span>
-            <span className="inline-flex items-center gap-1 rounded-full bg-white/10 border border-white/10 px-2.5 sm:px-3 py-1 text-[11px] sm:text-xs font-semibold text-slate-100 tabular-nums whitespace-nowrap">
+            <span className="hidden sm:inline-flex items-center gap-1 rounded-full bg-white/10 border border-white/10 px-2.5 sm:px-3 py-1 text-[11px] sm:text-xs font-semibold text-slate-100 tabular-nums whitespace-nowrap">
               <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-400 shrink-0" />
               <span>
                 {totalStars}/{maxStars}
               </span>
-              <span className="hidden sm:inline font-medium text-slate-300/85">Bintang</span>
+              <span className="hidden lg:inline font-medium text-slate-300/85">
+                {t('common.starsShort')}
+              </span>
             </span>
+            <LanguageSwitcher compact />
           </div>
         </div>
       </header>
@@ -134,19 +148,19 @@ export function MainMenu({
             className="font-display font-bold text-white tracking-tight leading-none text-center"
             style={{ fontSize: 'clamp(2.35rem, 6vw, 3.6rem)', textWrap: 'balance' }}
           >
-            Kastil Chess
+            {t('app.name')}
           </h1>
           <p className="mt-2.5 text-sm sm:text-[15px] text-slate-300/80 text-center max-w-md">
-            Pengalaman catur kompetitif bergaya modern dengan efek benturan 2D dan lima lawan AI berjenjang.
+            {t('menu.heroSubtitle')}
           </p>
 
-          {/* Primary Play Mode Cards (Vertical sleek iOS stack on mobile, 2 balanced glass cards on desktop) */}
+          {/* Primary Play Mode Cards */}
           <div className="w-full grid grid-cols-1 sm:grid-cols-2 gap-3.5 mt-8">
             <button
               type="button"
               data-start="true"
               onClick={onOpenCampaign}
-              aria-label="Buka mode Campaign VS AI"
+              aria-label={t('menu.campaignAria')}
               className="group relative flex flex-col justify-between text-left p-5 rounded-3xl backdrop-blur-md bg-white/[0.08] hover:bg-white/[0.11] border border-amber-300/35 hover:border-amber-300/65 shadow-lg ios-glass-card transition-all duration-200 active:scale-[0.98] cursor-pointer"
             >
               <div>
@@ -160,16 +174,16 @@ export function MainMenu({
                 </div>
 
                 <h2 className="mt-4 font-display font-bold text-xl tracking-tight text-white">
-                  Campaign VS AI
+                  {t('menu.campaignTitle')}
                 </h2>
                 <p className="mt-1.5 text-sm text-slate-300/80 leading-relaxed">
-                  Tantang 5 karakter AI dari Rookie Bot hingga Grandmaster Boss.
+                  {t('menu.campaignDesc')}
                 </p>
               </div>
 
               <div className="mt-5 flex items-center gap-2">
                 <span className="inline-flex items-center gap-1 rounded-full bg-amber-400/15 border border-amber-300/25 px-3 py-1 text-xs font-semibold text-amber-300 tabular-nums">
-                  {clearedStages}/{totalStages} Selesai
+                  {t('common.clearedCount', { cleared: clearedStages, total: totalStages })}
                 </span>
                 <span className="inline-flex items-center gap-1 rounded-full bg-white/10 border border-white/10 px-3 py-1 text-xs font-medium text-slate-200 tabular-nums">
                   <Star className="w-3 h-3 fill-amber-400 text-amber-400" />
@@ -181,7 +195,7 @@ export function MainMenu({
             <button
               type="button"
               onClick={onStartPassAndPlay}
-              aria-label="Mulai mode Pass and Play 2 pemain lokal"
+              aria-label={t('menu.passPlayAria')}
               className="group relative flex flex-col justify-between text-left p-5 rounded-3xl backdrop-blur-md bg-white/[0.06] hover:bg-white/[0.1] border border-white/12 hover:border-white/25 shadow-lg ios-glass-card transition-all duration-200 active:scale-[0.98] cursor-pointer"
             >
               <div>
@@ -195,31 +209,31 @@ export function MainMenu({
                 </div>
 
                 <h2 className="mt-4 font-display font-bold text-xl tracking-tight text-white">
-                  Pass &amp; Play
+                  {t('menu.passPlayTitle')}
                 </h2>
                 <p className="mt-1.5 text-sm text-slate-300/80 leading-relaxed">
-                  Main bergantian 2 pemain dalam satu layar secara lokal &amp; offline.
+                  {t('menu.passPlayDesc')}
                 </p>
               </div>
 
               <div className="mt-5 flex items-center gap-2">
                 <span className="inline-flex items-center rounded-full bg-white/10 border border-white/10 px-3 py-1 text-xs font-medium text-slate-200">
-                  2 Pemain Lokal
+                  {t('menu.twoLocalPlayers')}
                 </span>
                 <span className="inline-flex items-center rounded-full bg-white/[0.06] border border-white/10 px-3 py-1 text-xs font-medium text-slate-300/80">
-                  Offline
+                  {t('menu.offline')}
                 </span>
               </div>
             </button>
           </div>
 
-          {/* Secondary Modes: Unlocked Profil & Peringkat + Upcoming Multiplayer */}
+          {/* Secondary Modes */}
           <div className="w-full grid grid-cols-1 sm:grid-cols-2 gap-3 mt-3.5">
             <button
               type="button"
               onClick={onOpenProfile}
               data-testid="menu-profile-card"
-              aria-label="Buka Profil dan Peringkat Leaderboard"
+              aria-label={t('menu.profileAriaCard')}
               className="group flex items-center justify-between gap-3 px-4 py-3.5 rounded-3xl backdrop-blur-md bg-white/[0.07] hover:bg-white/[0.11] border border-white/14 hover:border-amber-300/45 shadow-lg ios-glass-card text-left transition-all duration-200 active:scale-[0.98] cursor-pointer"
             >
               <div className="flex items-center gap-3 min-w-0">
@@ -232,14 +246,14 @@ export function MainMenu({
                 )}
                 <div className="min-w-0">
                   <p className="text-sm font-bold text-white truncate">
-                    Profil &amp; Peringkat
+                    {t('menu.profileTitle')}
                   </p>
                   <p className="text-xs text-slate-300/80 truncate">
                     {profile
-                      ? `${profile.displayName} · ${formatShortElo(profile.elo)} ELO`
+                      ? `${profile.displayName} · ${formatShortElo(profile.elo)} ${t('common.elo')}`
                       : connectionMode === 'cloud'
-                        ? 'Cloud D1 · Avatar & Leaderboard'
-                        : 'Avatar, Statistik & Leaderboard'}
+                        ? t('menu.profileSubCloud')
+                        : t('menu.profileSubLocal')}
                   </p>
                 </div>
               </div>
@@ -252,7 +266,7 @@ export function MainMenu({
               type="button"
               onClick={onOpenMultiplayer}
               data-testid="menu-multiplayer-card"
-              aria-label="Buka Lobby Multiplayer Online"
+              aria-label={t('menu.mpAriaCard')}
               className="group flex items-center justify-between gap-3 px-4 py-3.5 rounded-3xl backdrop-blur-md bg-white/[0.07] hover:bg-white/[0.11] border border-white/14 hover:border-sky-300/50 shadow-lg ios-glass-card text-left transition-all duration-200 active:scale-[0.98] cursor-pointer"
             >
               <div className="flex items-center gap-3 min-w-0">
@@ -261,12 +275,12 @@ export function MainMenu({
                 </div>
                 <div className="min-w-0">
                   <p className="text-sm font-bold text-white truncate">
-                    Multiplayer Online
+                    {t('menu.mpTitle')}
                   </p>
                   <p className="text-xs text-slate-300/80 truncate">
                     {connectionMode === 'cloud'
-                      ? 'Mabar Room Code · Cloud D1'
-                      : 'Mabar Room Code · Siap Uji'}
+                      ? t('menu.mpSubCloud')
+                      : t('menu.mpSubLocal')}
                   </p>
                 </div>
               </div>
@@ -277,6 +291,10 @@ export function MainMenu({
           </div>
 
           <PWAInstallBanner />
+
+          <div className="mt-6 flex justify-center">
+            <MarkOneSignatureBadge onClick={onOpenAboutMarkOne} />
+          </div>
         </div>
       </main>
     </div>

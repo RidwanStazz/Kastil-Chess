@@ -4,6 +4,7 @@ import {
   ChevronLeft,
   Crown,
   Edit3,
+  Globe,
   LogIn,
   LogOut,
   RefreshCw,
@@ -15,12 +16,14 @@ import {
   Trophy,
   User,
 } from 'lucide-react';
-import {
-  calculateWinRate,
-  formatShortElo,
-  getRankBadgeLabel,
-} from '../game/accountLogic';
+import { calculateWinRate, formatShortElo } from '../game/accountLogic';
 import { AVATAR_OPTIONS } from '../game/avatars';
+import {
+  getRankBadgeTranslation,
+  translateServiceMessage,
+} from '../i18n/i18nLogic';
+import { useLanguage } from '../i18n/LanguageContext';
+import type { TranslationKey } from '../i18n/types';
 import type {
   AuthModalMode,
   AvatarId,
@@ -28,6 +31,8 @@ import type {
   LeaderboardEntry,
   PlayerProfile,
 } from '../types/account';
+import { LanguageSwitcher } from './LanguageSwitcher';
+import { MarkOneSignatureBadge } from './MarkOneBrand';
 import { PlayerAvatar } from './PlayerAvatar';
 
 interface ProfilePageProps {
@@ -42,6 +47,7 @@ interface ProfilePageProps {
   onBack: () => void;
   onOpenAuth: (mode: AuthModalMode) => void;
   onOpenServerSettings?: () => void;
+  onOpenAboutMarkOne?: () => void;
   onUpdateProfile: (patch: { displayName?: string; avatarId?: AvatarId }) => Promise<string | null>;
   onLogout: () => void;
   onRefreshLeaderboard: () => void;
@@ -59,14 +65,18 @@ export function ProfilePage({
   onBack,
   onOpenAuth,
   onOpenServerSettings,
+  onOpenAboutMarkOne,
   onUpdateProfile,
   onLogout,
   onRefreshLeaderboard,
 }: ProfilePageProps) {
+  const { lang, t } = useLanguage();
   const [activeTab, setActiveTab] = useState<'profile' | 'leaderboard'>('profile');
   const [editingName, setEditingName] = useState(false);
   const [nameDraft, setNameDraft] = useState(profile?.displayName ?? '');
-  const [saveMessage, setSaveMessage] = useState<string | null>(null);
+  const [saveMessageKey, setSaveMessageKey] = useState<
+    'profile.nameSaved' | 'profile.avatarSaved' | null
+  >(null);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
@@ -77,7 +87,7 @@ export function ProfilePage({
   const handleSaveName = async () => {
     if (!profile) return;
     setSaveError(null);
-    setSaveMessage(null);
+    setSaveMessageKey(null);
     setSaving(true);
     try {
       const err = await onUpdateProfile({ displayName: nameDraft });
@@ -85,8 +95,8 @@ export function ProfilePage({
         setSaveError(err);
       } else {
         setEditingName(false);
-        setSaveMessage('Nama berhasil disimpan');
-        globalThis.setTimeout(() => setSaveMessage(null), 2200);
+        setSaveMessageKey('profile.nameSaved');
+        globalThis.setTimeout(() => setSaveMessageKey(null), 2200);
       }
     } finally {
       setSaving(false);
@@ -100,13 +110,14 @@ export function ProfilePage({
     if (err) {
       setSaveError(err);
     } else {
-      setSaveMessage('Avatar diperbarui');
-      globalThis.setTimeout(() => setSaveMessage(null), 1800);
+      setSaveMessageKey('profile.avatarSaved');
+      globalThis.setTimeout(() => setSaveMessageKey(null), 1800);
     }
   };
 
   const winRate = profile ? calculateWinRate(profile.wins, profile.draws, profile.losses) : 0;
   const totalGames = profile ? profile.wins + profile.draws + profile.losses : 0;
+  const localizedSaveError = translateServiceMessage(lang, saveError);
 
   return (
     <div
@@ -129,17 +140,17 @@ export function ProfilePage({
             <button
               type="button"
               onClick={onBack}
-              aria-label="Kembali ke menu utama"
+              aria-label={t('common.backToMenuAria')}
               className="inline-flex items-center gap-1 rounded-full bg-white/10 hover:bg-white/15 border border-white/15 px-3 sm:px-4 py-1.5 text-xs sm:text-sm font-medium text-white transition-all duration-200 active:scale-[0.98] whitespace-nowrap cursor-pointer"
             >
               <ChevronLeft className="w-4 h-4 -ml-1 shrink-0" />
-              <span className="hidden sm:inline">Menu Utama</span>
-              <span className="sm:hidden">Menu</span>
+              <span className="hidden sm:inline">{t('common.menuMain')}</span>
+              <span className="sm:hidden">{t('common.menuShort')}</span>
             </button>
           </div>
 
           <h1 className="font-display font-bold text-sm sm:text-base tracking-tight text-white whitespace-nowrap text-center">
-            Profil &amp; Peringkat
+            {t('profile.title')}
           </h1>
 
           <div className="flex items-center justify-end gap-1.5">
@@ -157,10 +168,10 @@ export function ProfilePage({
                 }`}
               />
               <span className="hidden sm:inline">
-                {connectionMode === 'cloud' ? 'Cloud D1 Terhubung' : 'Mode Lokal / Preview'}
+                {connectionMode === 'cloud' ? t('common.cloudConnected') : t('common.localPreview')}
               </span>
               <span className="sm:hidden">
-                {connectionMode === 'cloud' ? 'Cloud D1' : 'Lokal'}
+                {connectionMode === 'cloud' ? t('common.cloudShort') : t('common.localShort')}
               </span>
             </span>
 
@@ -168,7 +179,7 @@ export function ProfilePage({
               <button
                 type="button"
                 onClick={onOpenServerSettings}
-                aria-label="Pengaturan Server URL"
+                aria-label={t('mp.serverSettingsAria')}
                 className="inline-flex items-center justify-center w-8 h-8 rounded-full bg-white/10 hover:bg-white/16 border border-white/15 text-slate-200 transition-all duration-200 active:scale-[0.98] cursor-pointer shrink-0"
               >
                 <Settings className="w-4 h-4" />
@@ -193,7 +204,7 @@ export function ProfilePage({
               }`}
             >
               <User className="w-4 h-4 shrink-0" />
-              <span>Profil Saya</span>
+              <span>{t('profile.tabProfile')}</span>
             </button>
 
             <button
@@ -212,7 +223,8 @@ export function ProfilePage({
             >
               <Trophy className="w-4 h-4 shrink-0" />
               <span className="whitespace-nowrap">
-                Leaderboard<span className="hidden sm:inline"> Top Pemain</span>
+                {t('profile.tabLeaderboard')}
+                <span className="hidden sm:inline">{t('profile.tabLeaderboardTop')}</span>
               </span>
             </button>
           </div>
@@ -229,17 +241,17 @@ export function ProfilePage({
                       <div className="flex flex-wrap items-center gap-2 mb-1">
                         <span className="inline-flex items-center gap-1 rounded-full bg-amber-400/15 border border-amber-300/30 px-2.5 py-0.5 text-[11px] font-semibold text-amber-300">
                           <Crown className="w-3 h-3" />
-                          {getRankBadgeLabel(profile.elo)}
+                          {getRankBadgeTranslation(lang, profile.elo)}
                         </span>
                         {profile.isGuest ? (
                           <span className="inline-flex items-center gap-1 rounded-full bg-sky-400/15 border border-sky-300/30 px-2.5 py-0.5 text-[11px] font-medium text-sky-200">
                             <Sparkles className="w-3 h-3" />
-                            Akun Tamu
+                            {t('profile.guestBadge')}
                           </span>
                         ) : (
                           <span className="inline-flex items-center gap-1 rounded-full bg-emerald-400/15 border border-emerald-300/30 px-2.5 py-0.5 text-[11px] font-medium text-emerald-200">
                             <Shield className="w-3 h-3" />
-                            Akun Terdaftar
+                            {t('profile.registeredBadge')}
                           </span>
                         )}
                       </div>
@@ -251,14 +263,14 @@ export function ProfilePage({
                             value={nameDraft}
                             onChange={(e) => setNameDraft(e.target.value)}
                             maxLength={32}
-                            aria-label="Ubah nama tampilan"
+                            aria-label={t('profile.editNameInputAria')}
                             className="flex-1 min-w-0 rounded-full bg-white/[0.08] border border-amber-300/50 focus:outline-none px-3.5 py-1.5 text-sm font-semibold text-white"
                           />
                           <button
                             type="button"
                             onClick={handleSaveName}
                             disabled={saving}
-                            aria-label="Simpan nama tampilan"
+                            aria-label={t('profile.saveNameAria')}
                             className="inline-flex items-center justify-center w-9 h-9 rounded-full bg-amber-400 text-slate-950 hover:bg-amber-300 transition-all active:scale-[0.98] cursor-pointer shrink-0"
                           >
                             <Check className="w-4 h-4" />
@@ -272,7 +284,7 @@ export function ProfilePage({
                           <button
                             type="button"
                             onClick={() => setEditingName(true)}
-                            aria-label="Edit nama tampilan"
+                            aria-label={t('profile.editNameAria')}
                             className="inline-flex items-center justify-center w-7 h-7 rounded-full bg-white/10 hover:bg-white/18 border border-white/10 text-slate-200 transition-all active:scale-[0.98] cursor-pointer shrink-0"
                           >
                             <Edit3 className="w-3.5 h-3.5" />
@@ -296,7 +308,7 @@ export function ProfilePage({
                         className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-full font-display font-bold text-xs sm:text-sm bg-gradient-to-b from-amber-300 to-amber-400 text-slate-950 hover:from-amber-200 hover:to-amber-300 shadow-[0_8px_22px_-8px_rgba(245,185,66,0.55)] transition-all duration-200 active:scale-[0.98] cursor-pointer"
                       >
                         <Sparkles className="w-3.5 h-3.5" />
-                        <span>Upgrade Akun Tamu</span>
+                        <span>{t('profile.upgradeGuest')}</span>
                       </button>
                     )}
 
@@ -306,7 +318,7 @@ export function ProfilePage({
                       className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-full text-xs font-semibold bg-white/10 hover:bg-white/15 border border-white/15 text-white transition-all duration-200 active:scale-[0.98] cursor-pointer"
                     >
                       <LogIn className="w-3.5 h-3.5" />
-                      <span>Ganti Akun</span>
+                      <span>{t('profile.switchAccount')}</span>
                     </button>
 
                     <button
@@ -315,16 +327,18 @@ export function ProfilePage({
                       className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-full text-xs font-semibold bg-rose-500/15 hover:bg-rose-500/22 border border-rose-400/25 text-rose-200 transition-all duration-200 active:scale-[0.98] cursor-pointer ml-auto"
                     >
                       <LogOut className="w-3.5 h-3.5" />
-                      <span>Keluar</span>
+                      <span>{t('profile.logout')}</span>
                     </button>
                   </div>
 
-                  {saveMessage && (
-                    <p className="mt-3 text-xs font-medium text-emerald-300">{saveMessage}</p>
+                  {saveMessageKey && (
+                    <p className="mt-3 text-xs font-medium text-emerald-300">
+                      {t(saveMessageKey)}
+                    </p>
                   )}
-                  {saveError && (
+                  {localizedSaveError && (
                     <p role="alert" className="mt-3 text-xs font-medium text-rose-300">
-                      {saveError}
+                      {localizedSaveError}
                     </p>
                   )}
                 </section>
@@ -334,10 +348,10 @@ export function ProfilePage({
                     <User className="w-8 h-8" />
                   </div>
                   <h2 className="font-display font-bold text-xl text-white tracking-tight">
-                    Belum Masuk Akun
+                    {t('profile.notLoggedInTitle')}
                   </h2>
                   <p className="text-sm text-slate-300/80 mt-1 max-w-sm mx-auto">
-                    Masuk, daftar akun baru, atau main instan sebagai Tamu untuk menyimpan rating ELO dan tampil di Leaderboard.
+                    {t('profile.notLoggedInDesc')}
                   </p>
                   <div className="flex flex-wrap items-center justify-center gap-2.5 mt-5">
                     <button
@@ -346,68 +360,93 @@ export function ProfilePage({
                       className="inline-flex items-center justify-center gap-2 px-6 py-2.5 rounded-full font-display font-bold text-sm bg-gradient-to-b from-amber-300 to-amber-400 text-slate-950 hover:from-amber-200 hover:to-amber-300 shadow-[0_10px_24px_-8px_rgba(245,185,66,0.55)] transition-all duration-200 active:scale-[0.98] cursor-pointer"
                     >
                       <LogIn className="w-4 h-4" />
-                      <span>Masuk / Daftar / Tamu</span>
+                      <span>{t('profile.loginRegisterGuest')}</span>
                     </button>
                   </div>
                 </section>
               )}
 
+              {/* App Language Settings Card (iOS Frosted Glass) */}
+              <section
+                data-testid="profile-language-card"
+                className="rounded-3xl backdrop-blur-md bg-white/[0.06] border border-white/10 p-4 sm:p-5 shadow-lg flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+              >
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="flex items-center justify-center w-10 h-10 rounded-2xl bg-sky-400/14 border border-sky-300/25 text-sky-300 shrink-0">
+                    <Globe className="w-5 h-5" />
+                  </div>
+                  <div className="min-w-0">
+                    <h3 className="font-display font-bold text-sm sm:text-base text-white tracking-tight">
+                      {t('lang.settingsTitle')}
+                    </h3>
+                    <p className="text-xs text-slate-300/75 leading-snug">
+                      {t('lang.settingsSubtitle')}
+                    </p>
+                  </div>
+                </div>
+                <div className="shrink-0 self-end sm:self-center">
+                  <LanguageSwitcher />
+                </div>
+              </section>
+
               {/* 4 iOS Stat Cards */}
               <section
-                aria-label="Statistik pemain"
+                aria-label={t('profile.statsAria')}
                 className="grid grid-cols-2 sm:grid-cols-4 gap-3"
               >
                 <div className="rounded-3xl backdrop-blur-md bg-white/[0.06] border border-white/10 p-4 shadow-lg">
                   <div className="flex items-center justify-between text-amber-300 mb-2">
                     <TrendingUp className="w-4 h-4" />
                     <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-300/75">
-                      ELO
+                      {t('common.elo')}
                     </span>
                   </div>
                   <p className="font-display font-bold text-2xl text-white tabular-nums leading-none">
                     {formatShortElo(profile?.elo ?? 800)}
                   </p>
-                  <p className="text-[11px] text-slate-400 mt-1">Rating saat ini</p>
+                  <p className="text-[11px] text-slate-400 mt-1">{t('profile.eloSubtitle')}</p>
                 </div>
 
                 <div className="rounded-3xl backdrop-blur-md bg-white/[0.06] border border-white/10 p-4 shadow-lg">
                   <div className="flex items-center justify-between text-sky-300 mb-2">
                     <Trophy className="w-4 h-4" />
                     <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-300/75">
-                      W / D / L
+                      {t('profile.wdlHeader')}
                     </span>
                   </div>
                   <p className="font-display font-bold text-xl sm:text-2xl text-white tabular-nums leading-none">
                     {profile ? `${profile.wins}/${profile.draws}/${profile.losses}` : '0/0/0'}
                   </p>
-                  <p className="text-[11px] text-slate-400 mt-1">{totalGames} total laga</p>
+                  <p className="text-[11px] text-slate-400 mt-1">
+                    {t('profile.totalMatch', { count: totalGames })}
+                  </p>
                 </div>
 
                 <div className="rounded-3xl backdrop-blur-md bg-white/[0.06] border border-white/10 p-4 shadow-lg">
                   <div className="flex items-center justify-between text-emerald-300 mb-2">
                     <Crown className="w-4 h-4" />
                     <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-300/75">
-                      Win Rate
+                      {t('profile.winRateHeader')}
                     </span>
                   </div>
                   <p className="font-display font-bold text-2xl text-white tabular-nums leading-none">
                     {winRate}%
                   </p>
-                  <p className="text-[11px] text-slate-400 mt-1">Persentase menang</p>
+                  <p className="text-[11px] text-slate-400 mt-1">{t('profile.winRateSub')}</p>
                 </div>
 
                 <div className="rounded-3xl backdrop-blur-md bg-white/[0.06] border border-white/10 p-4 shadow-lg">
                   <div className="flex items-center justify-between text-amber-400 mb-2">
                     <Star className="w-4 h-4 fill-amber-400" />
                     <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-300/75">
-                      Campaign
+                      {t('profile.campaignHeader')}
                     </span>
                   </div>
                   <p className="font-display font-bold text-2xl text-white tabular-nums leading-none">
                     {totalStars}/{maxStars}
                   </p>
                   <p className="text-[11px] text-slate-400 mt-1">
-                    {clearedStages}/{totalStages} stage selesai
+                    {t('profile.campaignSub', { cleared: clearedStages, total: totalStages })}
                   </p>
                 </div>
               </section>
@@ -418,10 +457,10 @@ export function ProfilePage({
                   <div className="flex items-center justify-between mb-3.5">
                     <div>
                       <h3 className="font-display font-bold text-base text-white tracking-tight">
-                        Pilih Avatar Bangsawan
+                        {t('profile.avatarPickerTitle')}
                       </h3>
                       <p className="text-xs text-slate-300/75">
-                        Avatar tampil di Menu Utama, Papan Permainan, dan Leaderboard.
+                        {t('profile.avatarPickerSub')}
                       </p>
                     </div>
                   </div>
@@ -429,13 +468,14 @@ export function ProfilePage({
                   <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
                     {AVATAR_OPTIONS.map((option) => {
                       const active = profile.avatarId === option.id;
+                      const avatarTitle = t(`avatar.${option.id}.title` as TranslationKey);
                       return (
                         <button
                           key={option.id}
                           type="button"
                           onClick={() => handlePickAvatar(option.id)}
                           aria-pressed={active}
-                          aria-label={`Pilih avatar ${option.label}`}
+                          aria-label={t('profile.avatarPickAria', { label: option.label })}
                           className={`flex flex-col sm:flex-row items-center text-center sm:text-left gap-2 sm:gap-3 p-3 rounded-2xl border transition-all duration-200 active:scale-[0.98] cursor-pointer ${
                             active
                               ? 'bg-white/[0.13] border-amber-300/75 shadow-[0_10px_24px_-12px_rgba(245,185,66,0.45)]'
@@ -448,7 +488,7 @@ export function ProfilePage({
                               {option.label}
                             </p>
                             <p className="text-[11px] text-slate-300/75 leading-tight mt-0.5">
-                              {option.title}
+                              {avatarTitle}
                             </p>
                           </div>
                         </button>
@@ -459,24 +499,24 @@ export function ProfilePage({
               )}
             </div>
           ) : (
-            /* Leaderboard Top Pemain Tab */
+            /* Leaderboard Top Players Tab */
             <section className="rounded-3xl backdrop-blur-md bg-white/[0.06] border border-white/10 p-4 sm:p-5 shadow-lg">
               <div className="flex items-center justify-between gap-2 mb-4">
                 <div>
                   <h2 className="font-display font-bold text-lg text-white tracking-tight">
-                    Leaderboard Top 20
+                    {t('profile.leaderboardTitle')}
                   </h2>
                   <p className="text-xs text-slate-300/75">
                     {connectionMode === 'cloud'
-                      ? 'Data langsung dari Cloudflare D1, diurutkan berdasarkan ELO.'
-                      : 'Menampilkan peringkat lokal & rival simulasi selama mode preview.'}
+                      ? t('profile.leaderboardSubCloud')
+                      : t('profile.leaderboardSubLocal')}
                   </p>
                 </div>
 
                 <button
                   type="button"
                   onClick={onRefreshLeaderboard}
-                  aria-label="Segarkan peringkat"
+                  aria-label={t('profile.refreshLeaderboardAria')}
                   disabled={leaderboardLoading}
                   className="inline-flex items-center justify-center w-9 h-9 rounded-full bg-white/10 hover:bg-white/15 border border-white/12 text-white transition-all active:scale-[0.98] disabled:opacity-50 cursor-pointer shrink-0"
                 >
@@ -486,7 +526,7 @@ export function ProfilePage({
 
               {leaderboard.length === 0 ? (
                 <div className="py-10 text-center text-sm text-slate-300/75">
-                  Belum ada data pemain di leaderboard.
+                  {t('profile.leaderboardEmpty')}
                 </div>
               ) : (
                 <ol className="space-y-2">
@@ -529,23 +569,26 @@ export function ProfilePage({
                             </p>
                             {isMe && (
                               <span className="rounded-full bg-amber-400/25 border border-amber-300/40 px-1.5 py-0.5 text-[10px] font-bold text-amber-200 shrink-0">
-                                Kamu
+                                {t('common.you')}
                               </span>
                             )}
                             {entry.isGuest && (
                               <span className="rounded-full bg-white/10 px-1.5 py-0.5 text-[10px] text-slate-300 shrink-0">
-                                Tamu
+                                {t('common.guest')}
                               </span>
                             )}
                           </div>
                           <p className="text-[11px] font-mono tabular-nums text-slate-300/75">
-                            {entry.wins}M · {entry.draws}S · {entry.losses}K
+                            {entry.wins}
+                            {t('common.winsShort')} · {entry.draws}
+                            {t('common.drawsShort')} · {entry.losses}
+                            {t('common.lossesShort')}
                           </p>
                         </div>
 
                         <div className="text-right shrink-0">
                           <span className="inline-flex items-center rounded-full bg-white/10 border border-white/12 px-2.5 py-1 text-xs font-mono font-bold text-amber-300 tabular-nums">
-                            {formatShortElo(entry.elo)} ELO
+                            {formatShortElo(entry.elo)} {t('common.elo')}
                           </span>
                         </div>
                       </li>
@@ -555,6 +598,10 @@ export function ProfilePage({
               )}
             </section>
           )}
+
+          <div className="pt-2 pb-4 flex justify-center">
+            <MarkOneSignatureBadge onClick={onOpenAboutMarkOne} />
+          </div>
         </div>
       </main>
     </div>

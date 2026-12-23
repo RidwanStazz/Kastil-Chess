@@ -17,6 +17,7 @@ import { CampaignSelect } from './components/CampaignSelect';
 import { ChessBoard } from './components/ChessBoard';
 import { GameOverModal } from './components/GameOverModal';
 import { MainMenu } from './components/MainMenu';
+import { AboutMarkOneModal, StudioSplash } from './components/MarkOneBrand';
 import { MoveHistoryPanel } from './components/MoveHistoryPanel';
 import { MultiplayerLobby } from './components/MultiplayerLobby';
 import { PlayerStrip } from './components/PlayerStrip';
@@ -25,7 +26,11 @@ import { PromotionModal } from './components/PromotionModal';
 import { ServerUrlModal } from './components/ServerUrlModal';
 import { applyEloUpdate } from './game/accountLogic';
 import { getStageById } from './game/campaignConfig';
-import { getOutcomeLabelId } from './game/chessRules';
+import {
+  getDifficultyTranslation,
+  getOutcomeTranslation,
+} from './i18n/i18nLogic';
+import { useLanguage } from './i18n/LanguageContext';
 import {
   getOpponentInfoInRoom,
   getPlayerColorInRoom,
@@ -84,6 +89,7 @@ import type {
 import type { MultiplayerRoom } from './types/multiplayer';
 
 export default function App() {
+  const { lang, t } = useLanguage();
   const [screen, setScreen] = useState<AppScreen>(() => {
     if (typeof window !== 'undefined') {
       const params = new URLSearchParams(window.location.search);
@@ -120,8 +126,28 @@ export default function App() {
   );
   const [authModalMode, setAuthModalMode] = useState<AuthModalMode | null>(null);
   const [serverUrlModalOpen, setServerUrlModalOpen] = useState(false);
+  const [aboutMarkOneOpen, setAboutMarkOneOpen] = useState(false);
+  const [showSplash, setShowSplash] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('autostart') === '1') return false;
+    try {
+      return window.sessionStorage.getItem('kastil_chess_splash_shown') !== '1';
+    } catch {
+      return false;
+    }
+  });
   const [leaderboard, setLeaderboard] = useState<LeaderboardEntry[]>([]);
   const [leaderboardLoading, setLeaderboardLoading] = useState(false);
+
+  const handleSplashDone = useCallback(() => {
+    try {
+      window.sessionStorage.setItem('kastil_chess_splash_shown', '1');
+    } catch {
+      // Ignore storage errors inside restricted WebViews
+    }
+    setShowSplash(false);
+  }, []);
 
   // Stage 4 Multiplayer Online state
   const [waitingRoom, setWaitingRoom] = useState<MultiplayerRoom | null>(null);
@@ -291,7 +317,7 @@ export default function App() {
       }).then((res) => {
         setConnectionMode(res.connectionMode);
         if (!res.ok) {
-          setMpError(res.error ?? 'Gagal menyinkronkan langkah.');
+          setMpError(res.error ?? t('err.syncMove'));
           return;
         }
         if (res.room) {
@@ -305,7 +331,7 @@ export default function App() {
         }
       });
     },
-    [scheduleSimulatedReply]
+    [scheduleSimulatedReply, t]
   );
 
   const handleOnlineMatchEnd = useCallback(
@@ -625,14 +651,14 @@ export default function App() {
       try {
         const activeProf = await ensureActiveProfile();
         if (!activeProf) {
-          setMpError('Silakan masuk akun terlebih dahulu untuk membuat room.');
+          setMpError(t('err.needAuthCreateRoom'));
           setAuthModalMode('login');
           return;
         }
         const res = await createRoom(activeProf, colorPref);
         setConnectionMode(res.connectionMode);
         if (!res.ok || !res.room) {
-          setMpError(res.error ?? 'Gagal membuat room.');
+          setMpError(res.error ?? t('err.createRoom'));
           return;
         }
         waitingRoomRef.current = res.room;
@@ -642,7 +668,7 @@ export default function App() {
         setMpActionLoading(false);
       }
     },
-    [ensureActiveProfile, refreshOpenRooms]
+    [ensureActiveProfile, refreshOpenRooms, t]
   );
 
   const handleJoinRoom = useCallback(
@@ -652,14 +678,14 @@ export default function App() {
       try {
         const activeProf = await ensureActiveProfile();
         if (!activeProf) {
-          setMpError('Silakan masuk akun terlebih dahulu untuk bergabung.');
+          setMpError(t('err.needAuthJoinRoom'));
           setAuthModalMode('login');
           return;
         }
         const res = await joinRoom(activeProf, code);
         setConnectionMode(res.connectionMode);
         if (!res.ok || !res.room) {
-          setMpError(res.error ?? 'Gagal bergabung ke room.');
+          setMpError(res.error ?? t('err.joinRoom'));
           return;
         }
         if (res.room.status === 'playing') {
@@ -672,7 +698,7 @@ export default function App() {
         setMpActionLoading(false);
       }
     },
-    [ensureActiveProfile, startOnlineSession]
+    [ensureActiveProfile, startOnlineSession, t]
   );
 
   const handleCancelRoom = useCallback(async () => {
@@ -696,11 +722,11 @@ export default function App() {
     if (!current) return;
     const started = simulateFriendJoin(current.roomCode);
     if (!started) {
-      setMpError('Gagal mensimulasikan teman bergabung.');
+      setMpError(t('err.simJoin'));
       return;
     }
     startOnlineSession(started);
-  }, [startOnlineSession]);
+  }, [startOnlineSession, t]);
 
   const handleBackToLobby = useCallback(() => {
     clearSimReplyTimer();
@@ -770,11 +796,11 @@ export default function App() {
     async (username: string, password: string): Promise<string | null> => {
       const res = await loginAccount({ username, password });
       setConnectionMode(res.connectionMode);
-      if (!res.ok || !res.profile) return res.error ?? 'Gagal masuk akun.';
+      if (!res.ok || !res.profile) return res.error ?? t('err.loginFailed');
       handleAuthSuccess(res.profile, res.campaignProgress);
       return null;
     },
-    [handleAuthSuccess]
+    [handleAuthSuccess, t]
   );
 
   const handleRegister = useCallback(
@@ -785,21 +811,21 @@ export default function App() {
     ): Promise<string | null> => {
       const res = await registerAccount({ username, displayName, password });
       setConnectionMode(res.connectionMode);
-      if (!res.ok || !res.profile) return res.error ?? 'Gagal mendaftar akun.';
+      if (!res.ok || !res.profile) return res.error ?? t('err.registerFailed');
       handleAuthSuccess(res.profile, res.campaignProgress);
       return null;
     },
-    [handleAuthSuccess]
+    [handleAuthSuccess, t]
   );
 
   const handleGuestLogin = useCallback(async (): Promise<string | null> => {
     const res = await loginAsGuest();
     setConnectionMode(res.connectionMode);
-    if (!res.ok || !res.profile) return res.error ?? 'Gagal membuat profil tamu.';
+    if (!res.ok || !res.profile) return res.error ?? t('err.guestFailed');
     handleAuthSuccess(res.profile, res.campaignProgress);
     setScreen((prev) => (prev === 'multiplayer' ? 'multiplayer' : 'profile'));
     return null;
-  }, [handleAuthSuccess]);
+  }, [handleAuthSuccess, t]);
 
   const handleUpgradeGuest = useCallback(
     async (
@@ -808,29 +834,29 @@ export default function App() {
       password: string
     ): Promise<string | null> => {
       const current = profileRef.current;
-      if (!current) return 'Profil tamu tidak ditemukan.';
+      if (!current) return t('err.guestNotFound');
       const res = await upgradeGuestAccount(current, { username, displayName, password });
       setConnectionMode(res.connectionMode);
-      if (!res.ok || !res.profile) return res.error ?? 'Gagal upgrade akun.';
+      if (!res.ok || !res.profile) return res.error ?? t('err.upgradeFailed');
       handleAuthSuccess(res.profile, res.campaignProgress);
       return null;
     },
-    [handleAuthSuccess]
+    [handleAuthSuccess, t]
   );
 
   const handleUpdateProfile = useCallback(
     async (patch: { displayName?: string; avatarId?: AvatarId }): Promise<string | null> => {
       const current = profileRef.current;
-      if (!current) return 'Silakan masuk terlebih dahulu.';
+      if (!current) return t('err.needLogin');
       const res = await updatePlayerProfile(current, patch);
       setConnectionMode(res.connectionMode);
-      if (!res.ok || !res.profile) return res.error ?? 'Gagal memperbarui profil.';
+      if (!res.ok || !res.profile) return res.error ?? t('err.updateProfile');
       profileRef.current = res.profile;
       setProfile(res.profile);
       void refreshLeaderboard(res.profile);
       return null;
     },
-    [refreshLeaderboard]
+    [refreshLeaderboard, t]
   );
 
   const handleLogout = useCallback(() => {
@@ -860,6 +886,12 @@ export default function App() {
     />
   ) : null;
 
+  const aboutMarkOneNode = aboutMarkOneOpen ? (
+    <AboutMarkOneModal onClose={() => setAboutMarkOneOpen(false)} />
+  ) : null;
+
+  const splashNode = showSplash ? <StudioSplash onDone={handleSplashDone} /> : null;
+
   if (screen === 'menu') {
     return (
       <>
@@ -875,9 +907,12 @@ export default function App() {
           onOpenProfile={handleOpenProfile}
           onOpenMultiplayer={handleOpenMultiplayer}
           onOpenAuth={() => setAuthModalMode('login')}
+          onOpenAboutMarkOne={() => setAboutMarkOneOpen(true)}
         />
         {authModalNode}
         {serverUrlModalNode}
+        {aboutMarkOneNode}
+        {splashNode}
       </>
     );
   }
@@ -904,6 +939,8 @@ export default function App() {
         />
         {authModalNode}
         {serverUrlModalNode}
+        {aboutMarkOneNode}
+        {splashNode}
       </>
     );
   }
@@ -923,12 +960,15 @@ export default function App() {
           onBack={handleBackToMenu}
           onOpenAuth={(mode) => setAuthModalMode(mode)}
           onOpenServerSettings={() => setServerUrlModalOpen(true)}
+          onOpenAboutMarkOne={() => setAboutMarkOneOpen(true)}
           onUpdateProfile={handleUpdateProfile}
           onLogout={handleLogout}
           onRefreshLeaderboard={() => void refreshLeaderboard()}
         />
         {authModalNode}
         {serverUrlModalNode}
+        {aboutMarkOneNode}
+        {splashNode}
       </>
     );
   }
@@ -956,12 +996,12 @@ export default function App() {
 
   const statusText =
     game.outcome !== 'ongoing'
-      ? getOutcomeLabelId(game.outcome, game.winner)
+      ? getOutcomeTranslation(lang, game.outcome, game.winner)
       : game.inCheck
-        ? 'Skak!'
+        ? t('arena.check')
         : game.totalPlies === 0
-          ? 'Siap dimulai'
-          : `Langkah ke-${Math.ceil(game.totalPlies / 2)}`;
+          ? t('arena.ready')
+          : t('arena.moveNumber', { num: Math.ceil(game.totalPlies / 2) });
 
   const isOnlineMode = game.mode === 'online';
   const isMyOnlineTurn = isOnlineMode && game.turn === game.playerColor;
@@ -974,11 +1014,11 @@ export default function App() {
       const isMe = side === game.playerColor;
       const opponent = getOpponentInfoInRoom(activeRoom, profile?.id);
       const label = isMe
-        ? profile?.displayName ?? 'Kamu'
-        : opponent?.name ?? 'Lawan';
+        ? profile?.displayName ?? t('common.you')
+        : opponent?.name ?? t('common.opponent');
       const subtitle = isMe
-        ? `${profile?.elo ?? 800} ELO`
-        : `${opponent?.elo ?? 800} ELO`;
+        ? `${profile?.elo ?? 800} ${t('common.elo')}`
+        : `${opponent?.elo ?? 800} ${t('common.elo')}`;
       const avatarId = isMe ? profile?.avatarId : opponent?.avatarId;
 
       return (
@@ -994,7 +1034,7 @@ export default function App() {
           isActive={game.phase === 'playing' && game.turn === side}
           isInCheck={game.outcome === 'ongoing' && game.inCheck && game.turn === side}
           isWinner={game.outcome !== 'ongoing' && game.winner === side}
-          activeStatusText={isMe ? 'Giliran Kamu' : 'Menunggu...'}
+          activeStatusText={isMe ? t('arena.yourTurn') : t('arena.waitingShort')}
         />
       );
     }
@@ -1004,15 +1044,17 @@ export default function App() {
       : game.mode === 'ai'
         ? profile
           ? profile.displayName
-          : `Kamu (${isWhite ? 'Putih' : 'Hitam'})`
+          : t('arena.youWithColor', {
+              color: isWhite ? t('common.white') : t('common.black'),
+            })
         : isWhite
-          ? 'Putih'
-          : 'Hitam';
+          ? t('common.white')
+          : t('common.black');
 
     const subtitle = isAiSide
-      ? `Stage ${game.activeStage!.id} • ${game.activeStage!.difficultyLabel}`
+      ? `Stage ${game.activeStage!.id} • ${getDifficultyTranslation(lang, game.activeStage!.id)}`
       : game.mode === 'ai' && profile
-        ? `${profile.elo} ELO`
+        ? `${profile.elo} ${t('common.elo')}`
         : undefined;
 
     return (
@@ -1052,23 +1094,27 @@ export default function App() {
             <button
               type="button"
               onClick={isOnlineMode ? handleBackToLobby : handleBackToMenu}
-              aria-label={isOnlineMode ? 'Kembali ke lobby' : 'Kembali ke menu utama'}
+              aria-label={
+                isOnlineMode ? t('arena.backToLobbyAria') : t('common.backToMenuAria')
+              }
               className="inline-flex items-center gap-1 rounded-full bg-white/10 hover:bg-white/15 border border-white/15 px-3 sm:px-4 py-1.5 text-xs sm:text-sm font-medium text-white transition-all duration-200 active:scale-[0.98] whitespace-nowrap cursor-pointer"
             >
               <ChevronLeft className="w-4 h-4 -ml-1 shrink-0" />
               <span className="hidden sm:inline">
-                {isOnlineMode ? 'Lobby Mabar' : 'Menu Utama'}
+                {isOnlineMode ? t('arena.lobbyBtn') : t('common.menuMain')}
               </span>
-              <span className="sm:hidden">{isOnlineMode ? 'Lobby' : 'Menu'}</span>
+              <span className="sm:hidden">
+                {isOnlineMode ? t('arena.lobbyShort') : t('common.menuShort')}
+              </span>
             </button>
           </div>
 
           <h1 className="font-display font-bold text-sm sm:text-base tracking-tight text-white whitespace-nowrap text-center">
             {isOnlineMode && activeRoom
-              ? `Room ${activeRoom.roomCode}`
+              ? t('arena.roomTitle', { code: activeRoom.roomCode })
               : game.mode === 'ai' && game.activeStage
                 ? `Stage ${game.activeStage.id} • ${game.activeStage.name}`
-                : 'Kastil Chess'}
+                : t('app.name')}
           </h1>
 
           <div className="flex items-center justify-end gap-1.5 sm:gap-2">
@@ -1076,13 +1122,15 @@ export default function App() {
               <span className="inline-flex items-center gap-1 rounded-full bg-white/10 border border-white/10 px-3 py-1 text-xs font-semibold text-slate-100 tabular-nums whitespace-nowrap">
                 <Trophy className="w-3.5 h-3.5 text-amber-400 shrink-0" />
                 <span>
-                  {campaignStats.clearedCount}/{campaignStats.totalStages} Selesai
+                  {campaignStats.clearedCount}/{campaignStats.totalStages}{' '}
+                  {t('common.clearedShort')}
                 </span>
               </span>
               <span className="inline-flex items-center gap-1 rounded-full bg-white/10 border border-white/10 px-3 py-1 text-xs font-semibold text-slate-100 tabular-nums whitespace-nowrap">
                 <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-400 shrink-0" />
                 <span>
-                  {campaignStats.totalStars}/{campaignStats.maxStars} Bintang
+                  {campaignStats.totalStars}/{campaignStats.maxStars}{' '}
+                  {t('common.starsShort')}
                 </span>
               </span>
             </div>
@@ -1090,7 +1138,7 @@ export default function App() {
             <button
               type="button"
               onClick={() => setMobileHistoryOpen(true)}
-              aria-label="Lihat riwayat langkah"
+              aria-label={t('arena.viewHistoryAria')}
               className="lg:hidden inline-flex items-center gap-1.5 rounded-full bg-white/10 hover:bg-white/15 border border-white/15 px-3 py-1 text-xs font-semibold text-white transition-all duration-200 active:scale-[0.98] whitespace-nowrap cursor-pointer"
             >
               <History className="w-3.5 h-3.5" />
@@ -1105,7 +1153,7 @@ export default function App() {
         <div className="w-full max-w-[1060px] flex flex-col lg:flex-row items-center justify-center gap-2.5 lg:gap-7">
           {/* Center Board Column */}
           <section
-            aria-label="Arena papan catur"
+            aria-label={t('arena.boardSectionAria')}
             className="w-full max-w-[min(95vw,calc(100dvh-270px),640px)] lg:max-w-[min(calc(100dvh-225px),640px)] flex flex-col gap-2 sm:gap-2.5 shrink-0"
           >
             {renderPlayerStrip(topColor)}
@@ -1151,7 +1199,7 @@ export default function App() {
 
           {/* Mobile Frosted Glass Pill Control Bar */}
           <div
-            aria-label="Kontrol permainan"
+            aria-label={t('arena.controlsAria')}
             className={`w-full max-w-[min(95vw,calc(100dvh-270px),640px)] lg:hidden grid gap-1.5 pt-1 ${
               isOnlineMode
                 ? game.outcome === 'ongoing'
@@ -1167,28 +1215,34 @@ export default function App() {
                 type="button"
                 onClick={game.undoMove}
                 disabled={!game.canUndo}
-                aria-label="Urungkan langkah terakhir"
+                aria-label={t('arena.undoAria')}
                 className="flex flex-col items-center justify-center gap-0.5 min-h-[50px] px-1 rounded-2xl backdrop-blur-md bg-white/[0.08] text-white border border-white/12 transition-all duration-200 active:scale-[0.98] disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer"
               >
                 <Undo2 className="w-4 h-4" />
-                <span className="text-[10px] font-semibold whitespace-nowrap">Undo</span>
+                <span className="text-[10px] font-semibold whitespace-nowrap">
+                  {t('arena.undo')}
+                </span>
               </button>
             )}
 
             <button
               type="button"
               onClick={game.flipBoard}
-              aria-label="Putar papan catur"
+              aria-label={t('arena.flipAria')}
               className="flex flex-col items-center justify-center gap-0.5 min-h-[50px] px-1 rounded-2xl backdrop-blur-md bg-white/[0.08] text-white border border-white/12 transition-all duration-200 active:scale-[0.98] cursor-pointer"
             >
               <FlipVertical2 className="w-4 h-4" />
-              <span className="text-[10px] font-semibold whitespace-nowrap">Putar</span>
+              <span className="text-[10px] font-semibold whitespace-nowrap">
+                {t('arena.flipShort')}
+              </span>
             </button>
 
             <button
               type="button"
               onClick={game.toggleSound}
-              aria-label={game.soundEnabled ? 'Matikan suara' : 'Nyalakan suara'}
+              aria-label={
+                game.soundEnabled ? t('arena.soundOffAria') : t('arena.soundOnAria')
+              }
               aria-pressed={game.soundEnabled}
               className={`flex flex-col items-center justify-center gap-0.5 min-h-[50px] px-1 rounded-2xl backdrop-blur-md border transition-all duration-200 active:scale-[0.98] cursor-pointer ${
                 game.soundEnabled
@@ -1202,7 +1256,7 @@ export default function App() {
                 <VolumeX className="w-4 h-4" />
               )}
               <span className="text-[10px] font-semibold whitespace-nowrap">
-                {game.soundEnabled ? 'Suara' : 'Bisu'}
+                {game.soundEnabled ? t('arena.soundShortOn') : t('arena.soundShortOff')}
               </span>
             </button>
 
@@ -1210,11 +1264,13 @@ export default function App() {
               <button
                 type="button"
                 onClick={game.resignGame}
-                aria-label="Menyerah dari pertandingan"
+                aria-label={t('arena.resignAria')}
                 className="flex flex-col items-center justify-center gap-0.5 min-h-[50px] px-1 rounded-2xl backdrop-blur-md bg-rose-500/18 text-rose-200 border border-rose-400/30 transition-all duration-200 active:scale-[0.98] cursor-pointer"
               >
                 <Flag className="w-4 h-4" />
-                <span className="text-[10px] font-semibold whitespace-nowrap">Nyerah</span>
+                <span className="text-[10px] font-semibold whitespace-nowrap">
+                  {t('arena.resignShort')}
+                </span>
               </button>
             )}
 
@@ -1222,11 +1278,13 @@ export default function App() {
               <button
                 type="button"
                 onClick={game.resetGame}
-                aria-label="Mulai ulang permainan"
+                aria-label={t('arena.resetAria')}
                 className="flex flex-col items-center justify-center gap-0.5 min-h-[50px] px-1 rounded-2xl backdrop-blur-md bg-rose-500/18 text-rose-200 border border-rose-400/30 transition-all duration-200 active:scale-[0.98] cursor-pointer"
               >
                 <RotateCcw className="w-4 h-4" />
-                <span className="text-[10px] font-semibold whitespace-nowrap">Reset</span>
+                <span className="text-[10px] font-semibold whitespace-nowrap">
+                  {t('arena.reset')}
+                </span>
               </button>
             )}
           </div>
@@ -1239,7 +1297,7 @@ export default function App() {
           className="fixed inset-0 z-50 lg:hidden flex items-end justify-center bg-slate-950/60 backdrop-blur-sm p-3 safe-area-bottom"
           role="dialog"
           aria-modal="true"
-          aria-label="Riwayat langkah"
+          aria-label={t('arena.moveHistory')}
           onClick={() => setMobileHistoryOpen(false)}
         >
           <div
@@ -1248,12 +1306,12 @@ export default function App() {
           >
             <div className="flex items-center justify-between px-5 py-3.5 border-b border-white/10">
               <h2 className="font-display font-bold text-base text-white tracking-tight">
-                Riwayat Langkah
+                {t('arena.moveHistory')}
               </h2>
               <button
                 type="button"
                 onClick={() => setMobileHistoryOpen(false)}
-                aria-label="Tutup riwayat langkah"
+                aria-label={t('arena.closeHistoryAria')}
                 className="flex items-center justify-center w-8 h-8 rounded-full bg-white/10 hover:bg-white/15 border border-white/10 text-slate-200 transition-all duration-200 active:scale-[0.98] cursor-pointer"
               >
                 <X className="w-4 h-4" />
@@ -1262,7 +1320,7 @@ export default function App() {
             <div className="flex-1 overflow-y-auto arena-scroll p-4">
               {game.movePairs.length === 0 ? (
                 <p className="text-sm text-slate-300/80 text-center py-6">
-                  Belum ada langkah dimainkan.
+                  {t('arena.noMovesPlayed')}
                 </p>
               ) : (
                 <ol className="space-y-1 text-sm font-mono tabular-nums">

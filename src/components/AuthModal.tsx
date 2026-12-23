@@ -1,5 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { Loader2, ShieldCheck, Sparkles, UserCheck, UserPlus, X } from 'lucide-react';
+import { translateServiceMessage } from '../i18n/i18nLogic';
+import { useLanguage } from '../i18n/LanguageContext';
 import type { AuthModalMode, ConnectionMode, PlayerProfile } from '../types/account';
 import { PlayerAvatar } from './PlayerAvatar';
 
@@ -28,6 +30,7 @@ export function AuthModal({
   onGuest,
   onUpgradeGuest,
 }: AuthModalProps) {
+  const { lang, t } = useLanguage();
   const isUpgrade = initialMode === 'upgrade' && Boolean(guestProfile?.isGuest);
   const [tab, setTab] = useState<'login' | 'register'>(
     initialMode === 'register' ? 'register' : 'login'
@@ -78,6 +81,8 @@ export function AuthModal({
     }
   };
 
+  const localizedError = translateServiceMessage(lang, error);
+
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/65 backdrop-blur-md"
@@ -85,10 +90,10 @@ export function AuthModal({
       aria-modal="true"
       aria-label={
         isUpgrade
-          ? 'Upgrade akun tamu'
+          ? t('auth.upgradeTitle')
           : tab === 'register'
-            ? 'Daftar akun baru'
-            : 'Masuk akun'
+            ? t('auth.registerTitle')
+            : t('auth.loginAria')
       }
       data-testid="auth-modal"
       onClick={onClose}
@@ -116,10 +121,10 @@ export function AuthModal({
             <div>
               <h2 className="font-display font-bold text-xl text-white tracking-tight leading-tight">
                 {isUpgrade
-                  ? 'Upgrade Akun Tamu'
+                  ? t('auth.upgradeTitle')
                   : tab === 'register'
-                    ? 'Daftar Akun Baru'
-                    : 'Masuk ke Kastil'}
+                    ? t('auth.registerTitle')
+                    : t('auth.loginTitle')}
               </h2>
               <p className="text-xs text-slate-300/80 mt-0.5 flex items-center gap-1.5">
                 <span
@@ -128,8 +133,8 @@ export function AuthModal({
                   }`}
                 />
                 {connectionMode === 'cloud'
-                  ? 'Cloud D1 Terhubung'
-                  : 'Mode Lokal / Preview (Aman tanpa internet)'}
+                  ? t('common.cloudConnected')
+                  : t('auth.localPreviewNote')}
               </p>
             </div>
           </div>
@@ -137,7 +142,7 @@ export function AuthModal({
           <button
             type="button"
             onClick={onClose}
-            aria-label="Tutup dialog akun"
+            aria-label={t('auth.closeAria')}
             className="flex items-center justify-center w-8 h-8 rounded-full bg-white/10 hover:bg-white/15 border border-white/10 text-slate-200 transition-all duration-200 active:scale-[0.98] cursor-pointer"
           >
             <X className="w-4 h-4" />
@@ -148,9 +153,7 @@ export function AuthModal({
         {isUpgrade && (
           <div className="mt-4 flex items-start gap-2.5 rounded-2xl bg-amber-400/10 border border-amber-300/25 px-3.5 py-2.5 text-xs text-amber-100/90 leading-relaxed">
             <ShieldCheck className="w-4 h-4 text-amber-300 shrink-0 mt-0.5" />
-            <span>
-              Semua progres Campaign, bintang, avatar, statistik menang/kalah, dan rating ELO kamu akan tetap tersimpan.
-            </span>
+            <span>{t('auth.upgradeNote')}</span>
           </div>
         )}
 
@@ -170,7 +173,7 @@ export function AuthModal({
                   : 'text-slate-200 hover:bg-white/10'
               }`}
             >
-              Masuk Akun
+              {t('auth.tabLogin')}
             </button>
             <button
               type="button"
@@ -185,7 +188,7 @@ export function AuthModal({
                   : 'text-slate-200 hover:bg-white/10'
               }`}
             >
-              Daftar Akun Baru
+              {t('auth.tabRegister')}
             </button>
           </div>
         )}
@@ -196,13 +199,13 @@ export function AuthModal({
               htmlFor="auth-username"
               className="block text-xs font-medium text-slate-300/90 mb-1.5 ml-1"
             >
-              Username
+              {t('auth.usernameLabel')}
             </label>
             <input
               id="auth-username"
               type="text"
               autoComplete="username"
-              placeholder="contoh: raja_catur"
+              placeholder={t('auth.usernamePlaceholder')}
               value={username}
               onChange={(e) => setUsername(e.target.value)}
               disabled={loading}
@@ -216,13 +219,13 @@ export function AuthModal({
                 htmlFor="auth-displayname"
                 className="block text-xs font-medium text-slate-300/90 mb-1.5 ml-1"
               >
-                Nama Tampilan
+                {t('auth.displayNameLabel')}
               </label>
               <input
                 id="auth-displayname"
                 type="text"
                 autoComplete="nickname"
-                placeholder="contoh: Ridwan Pratama"
+                placeholder={t('auth.displayNamePlaceholder')}
                 value={displayName}
                 onChange={(e) => setDisplayName(e.target.value)}
                 disabled={loading}
@@ -236,13 +239,13 @@ export function AuthModal({
               htmlFor="auth-password"
               className="block text-xs font-medium text-slate-300/90 mb-1.5 ml-1"
             >
-              Password
+              {t('auth.passwordLabel')}
             </label>
             <input
               id="auth-password"
               type="password"
               autoComplete={isUpgrade || tab === 'register' ? 'new-password' : 'current-password'}
-              placeholder="Minimal 6 karakter"
+              placeholder={t('auth.passwordPlaceholder')}
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               disabled={loading}
@@ -250,12 +253,12 @@ export function AuthModal({
             />
           </div>
 
-          {error && (
+          {localizedError && (
             <p
               role="alert"
               className="rounded-2xl bg-rose-500/18 border border-rose-400/35 px-3.5 py-2 text-xs font-medium text-rose-200"
             >
-              {error}
+              {localizedError}
             </p>
           )}
 
@@ -267,10 +270,10 @@ export function AuthModal({
             {loading && <Loader2 className="w-4 h-4 animate-spin" />}
             <span>
               {isUpgrade
-                ? 'Simpan & Upgrade Akun'
+                ? t('auth.submitUpgrade')
                 : tab === 'register'
-                  ? 'Buat Akun Sekarang'
-                  : 'Masuk'}
+                  ? t('auth.submitRegister')
+                  : t('auth.submitLogin')}
             </span>
           </button>
         </form>
@@ -280,7 +283,7 @@ export function AuthModal({
           <>
             <div className="my-4 flex items-center gap-3 text-[11px] text-slate-400">
               <div className="flex-1 h-px bg-white/10" />
-              <span>atau</span>
+              <span>{t('common.or')}</span>
               <div className="flex-1 h-px bg-white/10" />
             </div>
 
@@ -292,7 +295,7 @@ export function AuthModal({
               className="w-full flex items-center justify-center gap-2 py-2.5 px-5 rounded-full text-sm font-semibold bg-white/10 hover:bg-white/15 border border-white/15 text-white transition-all duration-200 active:scale-[0.98] disabled:opacity-50 cursor-pointer"
             >
               <Sparkles className="w-4 h-4 text-sky-300" />
-              <span>Main Sebagai Tamu (Guest)</span>
+              <span>{t('auth.guestBtn')}</span>
             </button>
           </>
         )}

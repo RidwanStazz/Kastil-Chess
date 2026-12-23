@@ -1,6 +1,8 @@
 import { useState, type FormEvent } from 'react';
 import { Check, Globe, RotateCcw, Server, X } from 'lucide-react';
 import { getApiBaseUrl, setApiBaseUrl, validateServerUrl } from '../config/api';
+import { translateServiceMessage } from '../i18n/i18nLogic';
+import { useLanguage } from '../i18n/LanguageContext';
 
 interface ServerUrlModalProps {
   onClose: () => void;
@@ -8,6 +10,7 @@ interface ServerUrlModalProps {
 }
 
 export function ServerUrlModal({ onClose, onSaved }: ServerUrlModalProps) {
+  const { lang, t } = useLanguage();
   const [urlInput, setUrlInput] = useState(() => getApiBaseUrl());
   const [error, setError] = useState<string | null>(null);
 
@@ -31,12 +34,14 @@ export function ServerUrlModal({ onClose, onSaved }: ServerUrlModalProps) {
     onClose();
   };
 
+  const localizedError = translateServiceMessage(lang, error);
+
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/65 backdrop-blur-md"
       role="dialog"
       aria-modal="true"
-      aria-label="Pengaturan URL Server"
+      aria-label={t('server.ariaLabel')}
       data-testid="server-url-modal"
       onClick={onClose}
     >
@@ -51,18 +56,16 @@ export function ServerUrlModal({ onClose, onSaved }: ServerUrlModalProps) {
             </div>
             <div>
               <h2 className="font-display font-bold text-lg text-white tracking-tight">
-                Server URL (APK)
+                {t('server.title')}
               </h2>
-              <p className="text-xs text-slate-300/80">
-                Opsional untuk koneksi Capacitor Android ke Cloudflare Pages.
-              </p>
+              <p className="text-xs text-slate-300/80">{t('server.subtitle')}</p>
             </div>
           </div>
 
           <button
             type="button"
             onClick={onClose}
-            aria-label="Tutup pengaturan server"
+            aria-label={t('server.closeAria')}
             className="flex items-center justify-center w-8 h-8 rounded-full bg-white/10 hover:bg-white/15 border border-white/10 text-slate-200 transition-all active:scale-[0.98] cursor-pointer"
           >
             <X className="w-4 h-4" />
@@ -75,14 +78,14 @@ export function ServerUrlModal({ onClose, onSaved }: ServerUrlModalProps) {
               htmlFor="custom-server-url"
               className="block text-xs font-medium text-slate-300/90 mb-1.5 ml-1"
             >
-              URL Backend Cloudflare Pages
+              {t('server.label')}
             </label>
             <div className="relative">
               <Globe className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 pointer-events-none" />
               <input
                 id="custom-server-url"
                 type="text"
-                placeholder="Kosong = otomatis /api/... di Web"
+                placeholder={t('server.placeholder')}
                 value={urlInput}
                 onChange={(e) => {
                   setUrlInput(e.target.value);
@@ -92,17 +95,17 @@ export function ServerUrlModal({ onClose, onSaved }: ServerUrlModalProps) {
               />
             </div>
             <p className="text-[11px] text-slate-400 mt-1.5 ml-1 leading-relaxed">
-              Biarkan kosong saat bermain di Web Cloudflare. Saat dibungkus APK Capacitor, isi misalnya{' '}
+              {t('server.helperBefore')}{' '}
               <span className="font-mono text-slate-300">https://nama-app.pages.dev</span>.
             </p>
           </div>
 
-          {error && (
+          {localizedError && (
             <p
               role="alert"
               className="rounded-2xl bg-rose-500/18 border border-rose-400/35 px-3.5 py-2 text-xs font-medium text-rose-200"
             >
-              {error}
+              {localizedError}
             </p>
           )}
 
@@ -113,14 +116,14 @@ export function ServerUrlModal({ onClose, onSaved }: ServerUrlModalProps) {
               className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-full text-xs font-semibold bg-white/10 hover:bg-white/15 border border-white/15 text-slate-200 transition-all active:scale-[0.98] cursor-pointer"
             >
               <RotateCcw className="w-3.5 h-3.5" />
-              <span>Default</span>
+              <span>{t('server.defaultBtn')}</span>
             </button>
             <button
               type="submit"
               className="flex-1 inline-flex items-center justify-center gap-2 py-2.5 px-5 rounded-full font-display font-bold text-sm bg-gradient-to-b from-amber-300 to-amber-400 text-slate-950 hover:from-amber-200 hover:to-amber-300 shadow-[0_8px_22px_-8px_rgba(245,185,66,0.55)] transition-all active:scale-[0.98] cursor-pointer"
             >
               <Check className="w-4 h-4" />
-              <span>Simpan URL</span>
+              <span>{t('server.saveBtn')}</span>
             </button>
           </div>
         </form>

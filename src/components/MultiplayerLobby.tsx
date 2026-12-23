@@ -15,6 +15,8 @@ import {
 } from 'lucide-react';
 import { formatShortElo } from '../game/accountLogic';
 import { normalizeRoomCode } from '../game/multiplayerLogic';
+import { translateServiceMessage } from '../i18n/i18nLogic';
+import { useLanguage } from '../i18n/LanguageContext';
 import type { ConnectionMode, PlayerProfile } from '../types/account';
 import type { ColorPreference } from '../types/chess';
 import type { MultiplayerRoom } from '../types/multiplayer';
@@ -56,6 +58,7 @@ export function MultiplayerLobby({
   onRefreshOpenRooms,
   onSimulateFriendJoin,
 }: MultiplayerLobbyProps) {
+  const { lang, t } = useLanguage();
   const [colorPref, setColorPref] = useState<ColorPreference>('w');
   const [joinCode, setJoinCode] = useState('');
   const [copied, setCopied] = useState(false);
@@ -78,6 +81,8 @@ export function MultiplayerLobby({
     onJoinRoom(joinCode);
   };
 
+  const localizedError = translateServiceMessage(lang, error);
+
   return (
     <div
       className="relative min-h-[100dvh] w-full flex flex-col overflow-x-hidden"
@@ -99,17 +104,17 @@ export function MultiplayerLobby({
             <button
               type="button"
               onClick={onBack}
-              aria-label="Kembali ke menu utama"
+              aria-label={t('common.backToMenuAria')}
               className="inline-flex items-center gap-1 rounded-full bg-white/10 hover:bg-white/15 border border-white/15 px-3 sm:px-4 py-1.5 text-xs sm:text-sm font-medium text-white transition-all duration-200 active:scale-[0.98] whitespace-nowrap cursor-pointer"
             >
               <ChevronLeft className="w-4 h-4 -ml-1 shrink-0" />
-              <span className="hidden sm:inline">Menu Utama</span>
-              <span className="sm:hidden">Menu</span>
+              <span className="hidden sm:inline">{t('common.menuMain')}</span>
+              <span className="sm:hidden">{t('common.menuShort')}</span>
             </button>
           </div>
 
           <h1 className="font-display font-bold text-sm sm:text-base tracking-tight text-white whitespace-nowrap text-center">
-            Multiplayer Online
+            {t('mp.title')}
           </h1>
 
           <div className="flex items-center justify-end gap-1.5">
@@ -125,13 +130,13 @@ export function MultiplayerLobby({
                   connectionMode === 'cloud' ? 'bg-emerald-400' : 'bg-sky-400'
                 }`}
               />
-              {connectionMode === 'cloud' ? 'Cloud D1' : 'Lokal / Preview'}
+              {connectionMode === 'cloud' ? t('common.cloudShort') : t('common.localPreview')}
             </span>
 
             <button
               type="button"
               onClick={onOpenServerSettings}
-              aria-label="Pengaturan Server URL"
+              aria-label={t('mp.serverSettingsAria')}
               data-testid="server-url-btn"
               className="inline-flex items-center justify-center w-8 h-8 rounded-full bg-white/10 hover:bg-white/16 border border-white/15 text-slate-200 transition-all duration-200 active:scale-[0.98] cursor-pointer"
             >
@@ -151,7 +156,8 @@ export function MultiplayerLobby({
                 <div className="min-w-0">
                   <p className="text-sm font-bold text-white truncate">{profile.displayName}</p>
                   <p className="text-[11px] font-mono text-amber-300 tabular-nums">
-                    {formatShortElo(profile.elo)} ELO · {profile.isGuest ? 'Akun Tamu' : 'Terdaftar'}
+                    {formatShortElo(profile.elo)} {t('common.elo')} ·{' '}
+                    {profile.isGuest ? t('mp.localGuestTag') : t('mp.localRegTag')}
                   </p>
                 </div>
               </div>
@@ -167,31 +173,29 @@ export function MultiplayerLobby({
                     connectionMode === 'cloud' ? 'bg-emerald-400' : 'bg-sky-400'
                   }`}
                 />
-                {connectionMode === 'cloud' ? 'D1' : 'Lokal'}
+                {connectionMode === 'cloud' ? 'D1' : t('common.localShort')}
               </span>
             </div>
           ) : (
             <div className="flex items-center justify-between gap-3 px-4 py-3.5 rounded-3xl backdrop-blur-md bg-amber-400/10 border border-amber-300/30">
-              <p className="text-xs sm:text-sm text-amber-100">
-                Masuk atau buat profil Tamu otomatis untuk mulai mabar online.
-              </p>
+              <p className="text-xs sm:text-sm text-amber-100">{t('mp.needProfile')}</p>
               <button
                 type="button"
                 onClick={onOpenAuth}
                 className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-bold bg-amber-400 text-slate-950 hover:bg-amber-300 whitespace-nowrap transition-all active:scale-[0.98] cursor-pointer shrink-0"
               >
                 <LogIn className="w-3.5 h-3.5" />
-                <span>Masuk</span>
+                <span>{t('auth.submitLogin')}</span>
               </button>
             </div>
           )}
 
-          {error && (
+          {localizedError && (
             <div
               role="alert"
               className="rounded-2xl bg-rose-500/18 border border-rose-400/35 px-4 py-2.5 text-xs font-medium text-rose-200"
             >
-              {error}
+              {localizedError}
             </div>
           )}
 
@@ -203,11 +207,11 @@ export function MultiplayerLobby({
             >
               <div className="inline-flex items-center gap-2 rounded-full bg-amber-400/15 border border-amber-300/30 px-3.5 py-1 text-xs font-semibold text-amber-300 mb-4">
                 <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                <span>Menunggu teman bergabung...</span>
+                <span>{t('mp.waitingOpponent')}</span>
               </div>
 
               <p className="text-xs font-medium text-slate-300/80 uppercase tracking-wider">
-                Kode Room Mabar
+                {t('mp.roomCodeLabel')}
               </p>
 
               <div className="mt-2 flex items-center justify-center gap-3">
@@ -229,9 +233,9 @@ export function MultiplayerLobby({
                     />
                   </span>
                   <span>
-                    Kamu bermain sebagai{' '}
+                    {t('mp.playingAs')}{' '}
                     <strong className="text-white">
-                      {waitingRoom.hostColor === 'w' ? 'Putih' : 'Hitam'}
+                      {waitingRoom.hostColor === 'w' ? t('common.white') : t('common.black')}
                     </strong>
                   </span>
                 </span>
@@ -246,12 +250,12 @@ export function MultiplayerLobby({
                   {copied ? (
                     <>
                       <Check className="w-4 h-4" />
-                      <span>Kode Disalin!</span>
+                      <span>{t('mp.copied')}</span>
                     </>
                   ) : (
                     <>
                       <Copy className="w-4 h-4" />
-                      <span>Salin Kode</span>
+                      <span>{t('mp.copyCode')}</span>
                     </>
                   )}
                 </button>
@@ -263,7 +267,7 @@ export function MultiplayerLobby({
                   className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-5 py-3 rounded-full text-sm font-semibold bg-rose-500/18 hover:bg-rose-500/26 border border-rose-400/35 text-rose-200 transition-all active:scale-[0.98] disabled:opacity-50 cursor-pointer"
                 >
                   <XCircle className="w-4 h-4" />
-                  <span>Batalkan Room</span>
+                  <span>{t('mp.cancelRoom')}</span>
                 </button>
               </div>
 
@@ -276,17 +280,15 @@ export function MultiplayerLobby({
                     data-testid="simulate-friend-join-btn"
                     className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-full text-xs sm:text-sm font-semibold bg-sky-500/18 hover:bg-sky-500/26 border border-sky-300/40 text-sky-100 transition-all active:scale-[0.98] cursor-pointer"
                   >
-                    <span>🤖 Simulasi Teman Join (Tes Preview)</span>
+                    <span>{t('mp.simJoinBtn')}</span>
                   </button>
-                  <p className="text-[11px] text-slate-400 mt-2">
-                    Khusus mode preview: memasukkan lawan otomatis untuk menguji alur langkah &amp; animasi makan.
-                  </p>
+                  <p className="text-[11px] text-slate-400 mt-2">{t('mp.simJoinDesc')}</p>
                 </div>
               )}
             </section>
           ) : (
             <>
-              {/* 1. Buat Room Baru */}
+              {/* 1. Create Room */}
               <section className="rounded-3xl backdrop-blur-md bg-white/[0.07] border border-white/12 p-5 shadow-[0_12px_32px_-12px_rgba(0,0,0,0.52),inset_0_1px_0_rgba(255,255,255,0.16)]">
                 <div className="flex items-center gap-3 mb-4">
                   <div className="flex items-center justify-center w-11 h-11 rounded-2xl bg-gradient-to-br from-amber-400/28 to-amber-500/10 border border-amber-300/35 text-amber-300 shrink-0">
@@ -294,11 +296,9 @@ export function MultiplayerLobby({
                   </div>
                   <div>
                     <h2 className="font-display font-bold text-lg text-white tracking-tight leading-tight">
-                      Buat Room Baru
+                      {t('mp.createTitle')}
                     </h2>
-                    <p className="text-xs text-slate-300/80">
-                      Pilih warna bidakmu dan bagikan kode 6 karakter ke teman.
-                    </p>
+                    <p className="text-xs text-slate-300/80">{t('mp.createDesc')}</p>
                   </div>
                 </div>
 
@@ -317,7 +317,7 @@ export function MultiplayerLobby({
                       <span className="w-4 h-4 shrink-0">
                         <ChessPieceSvg type="k" color="w" className="w-full h-full" />
                       </span>
-                      Putih
+                      {t('common.white')}
                     </button>
 
                     <button
@@ -333,7 +333,7 @@ export function MultiplayerLobby({
                       <span className="w-4 h-4 shrink-0">
                         <ChessPieceSvg type="k" color="b" className="w-full h-full" />
                       </span>
-                      Hitam
+                      {t('common.black')}
                     </button>
 
                     <button
@@ -347,7 +347,7 @@ export function MultiplayerLobby({
                       }`}
                     >
                       <Shuffle className="w-3.5 h-3.5 shrink-0" />
-                      Acak
+                      {t('common.random')}
                     </button>
                   </div>
 
@@ -359,12 +359,12 @@ export function MultiplayerLobby({
                     className="inline-flex items-center justify-center gap-2 px-6 py-3 rounded-full font-display font-bold text-sm bg-gradient-to-b from-amber-300 to-amber-400 text-slate-950 hover:from-amber-200 hover:to-amber-300 shadow-[0_10px_28px_-8px_rgba(245,185,66,0.6),inset_0_1px_0_rgba(255,255,255,0.65)] disabled:opacity-50 transition-all duration-200 active:scale-[0.98] whitespace-nowrap cursor-pointer"
                   >
                     {actionLoading && <Loader2 className="w-4 h-4 animate-spin" />}
-                    <span>Buat Room Mabar</span>
+                    <span>{t('mp.createBtn')}</span>
                   </button>
                 </div>
               </section>
 
-              {/* 2. Gabung Pakai Kode */}
+              {/* 2. Join with Code */}
               <section className="rounded-3xl backdrop-blur-md bg-white/[0.06] border border-white/10 p-5 shadow-lg">
                 <div className="flex items-center gap-3 mb-3.5">
                   <div className="flex items-center justify-center w-11 h-11 rounded-2xl bg-gradient-to-br from-sky-400/24 to-indigo-400/14 border border-sky-300/30 text-sky-200 shrink-0">
@@ -372,11 +372,9 @@ export function MultiplayerLobby({
                   </div>
                   <div>
                     <h2 className="font-display font-bold text-lg text-white tracking-tight leading-tight">
-                      Gabung Pakai Kode
+                      {t('mp.joinTitle')}
                     </h2>
-                    <p className="text-xs text-slate-300/80">
-                      Masukkan kode room 6 karakter dari temanmu.
-                    </p>
+                    <p className="text-xs text-slate-300/80">{t('mp.joinDesc')}</p>
                   </div>
                 </div>
 
@@ -391,7 +389,7 @@ export function MultiplayerLobby({
                     placeholder="KST842"
                     value={joinCode}
                     onChange={(e) => setJoinCode(normalizeRoomCode(e.target.value))}
-                    aria-label="Kode room 6 karakter"
+                    aria-label={t('mp.joinCodeAria')}
                     className="flex-1 rounded-2xl bg-white/[0.07] border border-white/15 focus:border-sky-300/70 focus:outline-none px-4 py-2.5 font-mono text-base font-bold tracking-[0.2em] uppercase text-white placeholder:text-slate-400/60 placeholder:tracking-[0.2em]"
                   />
                   <button
@@ -400,26 +398,24 @@ export function MultiplayerLobby({
                     className="inline-flex items-center justify-center gap-2 px-6 py-2.5 rounded-full font-display font-bold text-sm bg-white/14 hover:bg-white/20 border border-white/18 text-white disabled:opacity-40 disabled:cursor-not-allowed transition-all duration-200 active:scale-[0.98] whitespace-nowrap cursor-pointer"
                   >
                     <Users className="w-4 h-4" />
-                    <span>Gabung Room</span>
+                    <span>{t('mp.joinBtn')}</span>
                   </button>
                 </form>
               </section>
 
-              {/* 3. Daftar Room Terbuka */}
+              {/* 3. Open Rooms */}
               <section className="rounded-3xl backdrop-blur-md bg-white/[0.06] border border-white/10 p-5 shadow-lg">
                 <div className="flex items-center justify-between gap-2 mb-3.5">
                   <div>
                     <h2 className="font-display font-bold text-base text-white tracking-tight">
-                      Daftar Room Terbuka
+                      {t('mp.openRoomsTitle')}
                     </h2>
-                    <p className="text-xs text-slate-300/75">
-                      Room yang sedang menunggu lawan — klik Gabung untuk langsung bermain.
-                    </p>
+                    <p className="text-xs text-slate-300/75">{t('mp.openRoomsDesc')}</p>
                   </div>
                   <button
                     type="button"
                     onClick={onRefreshOpenRooms}
-                    aria-label="Segarkan daftar room terbuka"
+                    aria-label={t('mp.refreshOpenRoomsAria')}
                     disabled={openRoomsLoading}
                     className="inline-flex items-center justify-center w-9 h-9 rounded-full bg-white/10 hover:bg-white/15 border border-white/12 text-white transition-all active:scale-[0.98] disabled:opacity-50 cursor-pointer shrink-0"
                   >
@@ -430,11 +426,9 @@ export function MultiplayerLobby({
                 {openRooms.length === 0 ? (
                   <div className="py-7 text-center rounded-2xl bg-white/[0.03] border border-white/[0.06] px-4">
                     <p className="text-sm font-medium text-slate-300/80">
-                      Belum ada room terbuka saat ini
+                      {t('mp.openRoomsEmptyTitle')}
                     </p>
-                    <p className="text-xs text-slate-400 mt-1">
-                      Buat room baru di atas dan bagikan kodenya ke temanmu.
-                    </p>
+                    <p className="text-xs text-slate-400 mt-1">{t('mp.openRoomsEmptyDesc')}</p>
                   </div>
                 ) : (
                   <ul className="space-y-2">
@@ -455,8 +449,8 @@ export function MultiplayerLobby({
                               </span>
                             </div>
                             <p className="text-[11px] text-slate-300/75 tabular-nums">
-                              {formatShortElo(room.hostElo)} ELO · Host:{' '}
-                              {room.hostColor === 'w' ? 'Putih' : 'Hitam'}
+                              {formatShortElo(room.hostElo)} {t('common.elo')} · {t('mp.hostPrefix')}{' '}
+                              {room.hostColor === 'w' ? t('common.white') : t('common.black')}
                             </p>
                           </div>
                         </div>
@@ -467,7 +461,7 @@ export function MultiplayerLobby({
                           disabled={actionLoading}
                           className="inline-flex items-center justify-center px-4 py-1.5 rounded-full text-xs font-bold bg-amber-400 text-slate-950 hover:bg-amber-300 transition-all active:scale-[0.98] disabled:opacity-50 whitespace-nowrap cursor-pointer shrink-0"
                         >
-                          Gabung
+                          {t('mp.joinShort')}
                         </button>
                       </li>
                     ))}
