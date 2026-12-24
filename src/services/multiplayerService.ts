@@ -68,9 +68,9 @@ const SIMULATED_FRIENDS: Array<{
   avatar: PlayerProfile['avatarId'];
   elo: number;
 }> = [
-  { name: 'Raka (Simulasi)', avatar: 'crystal-rook', elo: 845 },
-  { name: 'Sinta (Simulasi)', avatar: 'royal-queen', elo: 815 },
-  { name: 'Bagas (Simulasi)', avatar: 'mystic-bishop', elo: 790 },
+  { name: 'Raka (Bot)', avatar: 'crystal-rook', elo: 845 },
+  { name: 'Sinta (Bot)', avatar: 'royal-queen', elo: 815 },
+  { name: 'Bagas (Bot)', avatar: 'mystic-bishop', elo: 790 },
 ];
 
 let channelInstance: BroadcastChannel | null = null;
@@ -459,7 +459,7 @@ export async function fetchRoomByCode(codeRaw: string): Promise<RoomApiResult> {
     }
     const room = normalizeRoomRecord(cloud.data.room);
     if (!room) {
-      return { ok: false, error: 'Data room tidak valid.', connectionMode: 'cloud' };
+      return { ok: false, error: 'Gagal memuat room. Periksa koneksi internetmu.', connectionMode: 'cloud' };
     }
     const messages = Array.isArray(cloud.data.messages)
       ? mergeRoomChatMessages(
@@ -482,7 +482,7 @@ export async function fetchRoomByCode(codeRaw: string): Promise<RoomApiResult> {
 
   const local = loadLocalRooms().find((r) => r.roomCode === code) ?? null;
   if (!local) {
-    return { ok: false, error: 'Room tidak ditemukan di lokal.', connectionMode: 'local' };
+    return { ok: false, error: 'Room tidak ditemukan.', connectionMode: 'local' };
   }
   const messages = getLocalRoomChatMessages(code);
   const voiceNotes = getLocalRoomVoiceNotes(code);
@@ -529,7 +529,7 @@ export async function createRoom(
     if (!room) {
       return {
         ok: false,
-        error: 'Respons room dari server tidak valid.',
+        error: 'Gagal memuat room. Periksa koneksi internetmu.',
         connectionMode: 'cloud',
         guestRefreshedProfile,
       };
@@ -621,7 +621,7 @@ export async function joinRoom(
     if (!room) {
       return {
         ok: false,
-        error: 'Respons room tidak valid.',
+        error: 'Gagal memuat room. Periksa koneksi internetmu.',
         connectionMode: 'cloud',
         guestRefreshedProfile,
       };
@@ -714,7 +714,7 @@ export async function submitOnlineMove(
 
   const existing = loadLocalRooms().find((r) => r.roomCode === code);
   if (!existing) {
-    return { ok: false, error: 'Room lokal tidak ditemukan.', connectionMode: 'local' };
+    return { ok: false, error: 'Room tidak ditemukan.', connectionMode: 'local' };
   }
 
   const nowMs = Date.now();

@@ -177,10 +177,43 @@ export function MarkOneSignatureBadge({ onClick }: MarkOneSignatureBadgeProps) {
 
 interface AboutMarkOneModalProps {
   onClose: () => void;
+  onSecretOpenServerSettings?: () => void;
 }
 
-export function AboutMarkOneModal({ onClose }: AboutMarkOneModalProps) {
+export function AboutMarkOneModal({
+  onClose,
+  onSecretOpenServerSettings,
+}: AboutMarkOneModalProps) {
   const { t } = useLanguage();
+  const tapCountRef = useRef(0);
+  const resetTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (resetTimerRef.current !== null) {
+        window.clearTimeout(resetTimerRef.current);
+      }
+    };
+  }, []);
+
+  const handleVersionTap = () => {
+    if (!onSecretOpenServerSettings) return;
+    tapCountRef.current += 1;
+    if (resetTimerRef.current !== null) {
+      window.clearTimeout(resetTimerRef.current);
+    }
+    if (tapCountRef.current >= 5) {
+      tapCountRef.current = 0;
+      resetTimerRef.current = null;
+      onClose();
+      onSecretOpenServerSettings();
+      return;
+    }
+    resetTimerRef.current = window.setTimeout(() => {
+      tapCountRef.current = 0;
+      resetTimerRef.current = null;
+    }, 2500);
+  };
 
   return (
     <div
@@ -221,10 +254,15 @@ export function AboutMarkOneModal({ onClose }: AboutMarkOneModalProps) {
           {t('brand.bio')}
         </p>
 
-        <div className="mt-4 inline-flex items-center gap-1.5 rounded-full bg-white/[0.08] border border-white/12 px-3.5 py-1 text-[11px] font-mono font-medium text-amber-200">
+        <button
+          type="button"
+          onClick={handleVersionTap}
+          data-testid="markone-version-tap"
+          className="mt-4 inline-flex items-center gap-1.5 rounded-full bg-white/[0.08] border border-white/12 px-3.5 py-1 text-[11px] font-mono font-medium text-amber-200 select-none cursor-default"
+        >
           <Sparkles className="w-3.5 h-3.5 text-amber-300 shrink-0" />
           <span>{t('brand.versionPill')}</span>
-        </div>
+        </button>
 
         <button
           type="button"

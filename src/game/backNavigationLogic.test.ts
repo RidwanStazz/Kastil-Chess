@@ -51,6 +51,10 @@ test('Priority 1 closes any open modal or overlay before navigating', () => {
     'close_ios_guide_modal'
   );
   assert.equal(
+    resolveSystemBackAction(makeSnapshot({ screen: 'menu', hasPassPlayTimerModal: true })),
+    'close_pass_play_timer_modal'
+  );
+  assert.equal(
     resolveSystemBackAction(makeSnapshot({ screen: 'multiplayer', hasServerUrlModal: true })),
     'close_server_url_modal'
   );

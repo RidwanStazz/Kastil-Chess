@@ -42,19 +42,19 @@ export function PWAInstallBanner({
     <>
       <div
         data-testid="pwa-install-banner"
-        className="w-full mt-3.5 flex items-center justify-between gap-3 px-4 py-3 rounded-3xl backdrop-blur-md bg-white/[0.07] border border-amber-300/30 shadow-[0_12px_32px_-12px_rgba(0,0,0,0.52),inset_0_1px_0_rgba(255,255,255,0.16)]"
+        className="w-full mt-2 md:mt-3.5 flex items-center justify-between gap-2.5 md:gap-3 px-3 py-2 md:px-4 md:py-3 rounded-2xl md:rounded-3xl backdrop-blur-md bg-white/[0.07] border border-amber-300/30 shadow-[0_12px_32px_-12px_rgba(0,0,0,0.52),inset_0_1px_0_rgba(255,255,255,0.16)]"
       >
-        <div className="flex items-center gap-3 min-w-0">
+        <div className="flex items-center gap-2.5 md:gap-3 min-w-0">
           <img
             src="/icon-192.png"
             alt={t('pwa.iconAlt')}
-            className="w-10 h-10 rounded-2xl border border-amber-300/35 shadow-sm shrink-0 object-cover"
+            className="w-8 h-8 md:w-10 md:h-10 rounded-xl md:rounded-2xl border border-amber-300/35 shadow-sm shrink-0 object-cover"
           />
           <div className="min-w-0">
-            <p className="text-sm font-bold text-white truncate">
+            <p className="text-xs md:text-sm font-bold text-white truncate">
               {t('pwa.title')}
             </p>
-            <p className="text-xs text-slate-300/80 truncate">
+            <p className="text-[10px] md:text-xs text-slate-300/80 truncate">
               {t('pwa.subtitle')}
             </p>
           </div>
@@ -64,9 +64,9 @@ export function PWAInstallBanner({
           type="button"
           onClick={handleInstallClick}
           data-testid="pwa-install-btn"
-          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full font-display font-bold text-xs bg-gradient-to-b from-amber-300 to-amber-400 text-slate-950 hover:from-amber-200 hover:to-amber-300 shadow-[0_8px_20px_-6px_rgba(245,185,66,0.55)] transition-all duration-200 active:scale-[0.98] whitespace-nowrap cursor-pointer shrink-0"
+          className="inline-flex items-center gap-1 md:gap-1.5 px-3 py-1.5 md:px-4 md:py-2 rounded-full font-display font-bold text-[11px] md:text-xs bg-gradient-to-b from-amber-300 to-amber-400 text-slate-950 hover:from-amber-200 hover:to-amber-300 shadow-[0_8px_20px_-6px_rgba(245,185,66,0.55)] transition-all duration-200 active:scale-[0.98] whitespace-nowrap cursor-pointer shrink-0"
         >
-          <Download className="w-3.5 h-3.5" />
+          <Download className="w-3 h-3 md:w-3.5 md:h-3.5" />
           <span>{t('pwa.installBtn')}</span>
         </button>
       </div>

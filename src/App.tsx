@@ -205,6 +205,7 @@ export default function App() {
   const [serverUrlModalOpen, setServerUrlModalOpen] = useState(false);
   const [aboutMarkOneOpen, setAboutMarkOneOpen] = useState(false);
   const [iosGuideOpen, setIosGuideOpen] = useState(false);
+  const [passPlayTimerModalOpen, setPassPlayTimerModalOpen] = useState(false);
   const [leaveMatchModalOpen, setLeaveMatchModalOpen] = useState(false);
   const [exitAppModalOpen, setExitAppModalOpen] = useState(false);
   const [gameOverDismissed, setGameOverDismissed] = useState(false);
@@ -2173,6 +2174,7 @@ export default function App() {
     hasCustomizationSheet: isCustomizationSheetOpen,
     hasAboutModal: aboutMarkOneOpen,
     hasIosGuideModal: iosGuideOpen,
+    hasPassPlayTimerModal: passPlayTimerModalOpen,
     hasServerUrlModal: serverUrlModalOpen,
     hasLeaveMatchModal: leaveMatchModalOpen,
     hasExitAppModal: exitAppModalOpen,
@@ -2193,6 +2195,7 @@ export default function App() {
     hasCustomizationSheet: isCustomizationSheetOpen,
     hasAboutModal: aboutMarkOneOpen,
     hasIosGuideModal: iosGuideOpen,
+    hasPassPlayTimerModal: passPlayTimerModalOpen,
     hasServerUrlModal: serverUrlModalOpen,
     hasLeaveMatchModal: leaveMatchModalOpen,
     hasExitAppModal: exitAppModalOpen,
@@ -2243,6 +2246,9 @@ export default function App() {
         return;
       case 'close_ios_guide_modal':
         setIosGuideOpen(false);
+        return;
+      case 'close_pass_play_timer_modal':
+        setPassPlayTimerModalOpen(false);
         return;
       case 'close_chat_sheet':
         setChatOpen(false);
@@ -2552,7 +2558,10 @@ export default function App() {
   ) : null;
 
   const aboutMarkOneNode = aboutMarkOneOpen ? (
-    <AboutMarkOneModal onClose={() => setAboutMarkOneOpen(false)} />
+    <AboutMarkOneModal
+      onClose={() => setAboutMarkOneOpen(false)}
+      onSecretOpenServerSettings={() => setServerUrlModalOpen(true)}
+    />
   ) : null;
 
   const splashNode = showSplash ? <StudioSplash onDone={handleSplashDone} /> : null;
@@ -2619,6 +2628,8 @@ export default function App() {
           onOpenAboutMarkOne={() => setAboutMarkOneOpen(true)}
           iosGuideOpen={iosGuideOpen}
           onIosGuideOpenChange={setIosGuideOpen}
+          passPlayTimerModalOpen={passPlayTimerModalOpen}
+          onPassPlayTimerModalOpenChange={setPassPlayTimerModalOpen}
         />
         {authModalNode}
         {serverUrlModalNode}
@@ -2643,7 +2654,6 @@ export default function App() {
           autoJoinRoomCode={autoJoinRoomCode}
           error={mpError}
           onBack={handleBackToMenu}
-          onOpenServerSettings={() => setServerUrlModalOpen(true)}
           onOpenAuth={() => setAuthModalMode('login')}
           onCreateRoom={(pref, timeSec) => void handleCreateRoom(pref, timeSec)}
           onJoinRoom={(code) => void handleJoinRoom(code)}
@@ -2676,7 +2686,6 @@ export default function App() {
           onOpenReplay={(rec) => setReplayRecord(rec)}
           onBack={handleBackToMenu}
           onOpenAuth={(mode) => setAuthModalMode(mode)}
-          onOpenServerSettings={() => setServerUrlModalOpen(true)}
           onOpenAboutMarkOne={() => setAboutMarkOneOpen(true)}
           onUpdateProfile={handleUpdateProfile}
           onLogout={handleLogout}

@@ -18,6 +18,7 @@ export interface BackNavigationSnapshot {
   hasReplayScreen?: boolean;
   hasPuzzlePlayView?: boolean;
   hasChatSheet?: boolean;
+  hasPassPlayTimerModal?: boolean;
 }
 
 export type BackAction =
@@ -33,6 +34,7 @@ export type BackAction =
   | 'close_game_over_modal'
   | 'close_replay_screen'
   | 'close_chat_sheet'
+  | 'close_pass_play_timer_modal'
   | 'puzzle_back_to_list'
   | 'prompt_leave_match'
   | 'cancel_waiting_room'
@@ -56,6 +58,7 @@ export function resolveSystemBackAction(state: BackNavigationSnapshot): BackActi
   if (state.hasCustomizationSheet) return 'close_customization_sheet';
   if (state.hasAboutModal) return 'close_about_modal';
   if (state.hasIosGuideModal) return 'close_ios_guide_modal';
+  if (state.hasPassPlayTimerModal) return 'close_pass_play_timer_modal';
   if (state.hasChatSheet) return 'close_chat_sheet';
   if (state.hasPromotionModal) return 'close_promotion_modal';
   if (state.hasMobileHistory) return 'close_mobile_history';

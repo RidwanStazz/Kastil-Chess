@@ -567,7 +567,7 @@ export async function registerAccount(input: {
     }
     const profile = normalizePlayerProfile(cloud.data.user);
     if (!profile) {
-      return { ok: false, error: 'Respons profil dari server tidak valid.', connectionMode: 'cloud' };
+      return { ok: false, error: 'Gagal memuat profil. Periksa koneksi internetmu.', connectionMode: 'cloud' };
     }
     const token = typeof cloud.data.authToken === 'string' ? cloud.data.authToken : null;
     saveSession(token, profile);
@@ -586,7 +586,7 @@ export async function registerAccount(input: {
   if (users.some((u) => u.profile.username.toLowerCase() === cleanUsername)) {
     return {
       ok: false,
-      error: 'Username sudah dipakai di penyimpanan lokal.',
+      error: 'Username sudah digunakan.',
       connectionMode: 'local',
     };
   }
@@ -656,7 +656,7 @@ export async function loginAccount(input: {
     }
     const profile = normalizePlayerProfile(cloud.data.user);
     if (!profile) {
-      return { ok: false, error: 'Respons profil dari server tidak valid.', connectionMode: 'cloud' };
+      return { ok: false, error: 'Gagal memuat profil. Periksa koneksi internetmu.', connectionMode: 'cloud' };
     }
     const token = typeof cloud.data.authToken === 'string' ? cloud.data.authToken : null;
     saveSession(token, profile);
@@ -678,7 +678,7 @@ export async function loginAccount(input: {
   if (!match) {
     return {
       ok: false,
-      error: 'Akun lokal tidak ditemukan. Silakan daftar atau masuk sebagai Tamu.',
+      error: 'Akun belum ditemukan di perangkat ini. Silakan daftar atau masuk sebagai Tamu.',
       connectionMode: 'local',
     };
   }
@@ -818,7 +818,7 @@ export async function upgradeGuestAccount(
       }
       const upgraded = normalizePlayerProfile(cloud.data.user);
       if (!upgraded) {
-        return { ok: false, error: 'Respons upgrade tidak valid.', connectionMode: 'cloud' };
+        return { ok: false, error: 'Gagal menyimpan akun. Periksa koneksi internetmu.', connectionMode: 'cloud' };
       }
       const token = typeof cloud.data.authToken === 'string' ? cloud.data.authToken : null;
       saveSession(token, upgraded);
@@ -841,7 +841,7 @@ export async function upgradeGuestAccount(
   ) {
     return {
       ok: false,
-      error: 'Username sudah dipakai di penyimpanan lokal.',
+      error: 'Username sudah digunakan.',
       connectionMode: 'local',
     };
   }

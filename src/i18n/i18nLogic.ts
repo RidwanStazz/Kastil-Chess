@@ -118,30 +118,41 @@ const SERVICE_ERROR_EN_MAP: Record<string, string> = {
   'Password minimal 6 karakter.': 'Password must be at least 6 characters.',
   'Password terlalu panjang.': 'Password is too long.',
   'Gagal mendaftar akun.': 'Failed to register account.',
-  'Respons profil dari server tidak valid.': 'Invalid profile response from server.',
-  'Username sudah dipakai di penyimpanan lokal.': 'Username is already taken in local storage.',
+  'Gagal memuat profil. Periksa koneksi internetmu.':
+    'Failed to load profile. Please check your internet connection.',
+  'Respons profil dari server tidak valid.':
+    'Failed to load profile. Please check your internet connection.',
+  'Username sudah digunakan.': 'Username is already taken.',
+  'Username sudah dipakai di penyimpanan lokal.': 'Username is already taken.',
   'Username dan password wajib diisi.': 'Username and password are required.',
   'Username atau password salah.': 'Invalid username or password.',
+  'Akun belum ditemukan di perangkat ini. Silakan daftar atau masuk sebagai Tamu.':
+    'Account not found on this device. Please sign up or play as Guest.',
   'Akun lokal tidak ditemukan. Silakan daftar atau masuk sebagai Tamu.':
-    'Local account not found. Please sign up or play as Guest.',
+    'Account not found on this device. Please sign up or play as Guest.',
   'Gagal upgrade akun tamu.': 'Failed to upgrade guest account.',
-  'Respons upgrade tidak valid.': 'Invalid upgrade response.',
+  'Gagal menyimpan akun. Periksa koneksi internetmu.':
+    'Failed to save account. Please check your internet connection.',
+  'Respons upgrade tidak valid.': 'Failed to save account. Please check your internet connection.',
   'Avatar tidak valid.': 'Invalid avatar.',
   'Gagal menyimpan perubahan profil.': 'Failed to save profile changes.',
   'Kode room harus 6 karakter huruf/angka.': 'Room code must be 6 letters/numbers.',
   'Room tidak ditemukan.': 'Room not found.',
-  'Data room tidak valid.': 'Invalid room data.',
-  'Room tidak ditemukan di lokal.': 'Room not found in local storage.',
+  'Gagal memuat room. Periksa koneksi internetmu.':
+    'Failed to load room. Please check your internet connection.',
+  'Data room tidak valid.': 'Failed to load room. Please check your internet connection.',
+  'Room tidak ditemukan di lokal.': 'Room not found.',
   'Gagal membuat room.': 'Failed to create room.',
-  'Respons room dari server tidak valid.': 'Invalid room response from server.',
+  'Respons room dari server tidak valid.':
+    'Failed to load room. Please check your internet connection.',
   'Masukkan kode room 6 karakter yang valid.': 'Enter a valid 6-character room code.',
   'Gagal bergabung ke room.': 'Failed to join room.',
-  'Respons room tidak valid.': 'Invalid room response.',
+  'Respons room tidak valid.': 'Failed to load room. Please check your internet connection.',
   'Kode room tidak ditemukan.': 'Room code not found.',
   'Room sudah penuh atau pertandingan sudah selesai.':
     'Room is already full or the match has finished.',
   'Gagal mengirim langkah.': 'Failed to submit move.',
-  'Room lokal tidak ditemukan.': 'Local room not found.',
+  'Room lokal tidak ditemukan.': 'Room not found.',
   'Gagal memproses permintaan.': 'Failed to process request.',
   'URL server harus diawali https:// atau http://':
     'Server URL must start with https:// or http://',
@@ -153,7 +164,8 @@ const SERVICE_ERROR_EN_MAP: Record<string, string> = {
     'Please sign in first to create a room.',
   'Silakan masuk akun terlebih dahulu untuk bergabung.':
     'Please sign in first to join a room.',
-  'Gagal mensimulasikan teman bergabung.': 'Failed to simulate friend joining.',
+  'Gagal memulai latihan lawan bot.': 'Failed to start bot practice match.',
+  'Gagal mensimulasikan teman bergabung.': 'Failed to start bot practice match.',
   'Gagal masuk akun.': 'Failed to sign in.',
   'Gagal membuat profil tamu.': 'Failed to create guest profile.',
   'Profil tamu tidak ditemukan.': 'Guest profile not found.',
@@ -169,6 +181,8 @@ const SERVICE_ERROR_EN_MAP: Record<string, string> = {
   'Gagal mengirim emote.': 'Failed to send emote.',
   'Emote tidak valid.': 'Invalid emote.',
   'Tunggu sebentar sebelum mengirim emote lagi.': 'Please wait a moment before sending another emote.',
+  'Pesan tidak valid.': 'Invalid message.',
+  'Data voice note tidak valid.': 'Invalid voice note.',
 };
 
 /**

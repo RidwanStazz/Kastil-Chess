@@ -10,7 +10,6 @@ import {
   LogOut,
   Play,
   RefreshCw,
-  Settings,
   Shield,
   Sparkles,
   Star,
@@ -54,7 +53,6 @@ interface ProfilePageProps {
   onOpenReplay: (record: MatchHistoryRecord) => void;
   onBack: () => void;
   onOpenAuth: (mode: AuthModalMode) => void;
-  onOpenServerSettings?: () => void;
   onOpenAboutMarkOne?: () => void;
   onUpdateProfile: (patch: { displayName?: string; avatarId?: AvatarId }) => Promise<string | null>;
   onLogout: () => void;
@@ -74,7 +72,6 @@ export function ProfilePage({
   onOpenReplay,
   onBack,
   onOpenAuth,
-  onOpenServerSettings,
   onOpenAboutMarkOne,
   onUpdateProfile,
   onLogout,
@@ -185,17 +182,6 @@ export function ProfilePage({
                 {connectionMode === 'cloud' ? t('common.cloudShort') : t('common.localShort')}
               </span>
             </span>
-
-            {onOpenServerSettings && (
-              <button
-                type="button"
-                onClick={onOpenServerSettings}
-                aria-label={t('mp.serverSettingsAria')}
-                className="inline-flex items-center justify-center w-8 h-8 rounded-full bg-white/10 hover:bg-white/16 border border-white/15 text-slate-200 transition-all duration-200 active:scale-[0.98] cursor-pointer shrink-0"
-              >
-                <Settings className="w-4 h-4" />
-              </button>
-            )}
           </div>
         </div>
       </header>

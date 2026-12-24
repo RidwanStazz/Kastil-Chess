@@ -10,7 +10,6 @@ import {
   MessageCircle,
   PlusCircle,
   RefreshCw,
-  Settings,
   Share2,
   Shuffle,
   Users,
@@ -48,7 +47,6 @@ interface MultiplayerLobbyProps {
   autoJoinRoomCode?: string | null;
   error: string | null;
   onBack: () => void;
-  onOpenServerSettings: () => void;
   onOpenAuth: () => void;
   onCreateRoom: (colorPref: ColorPreference, timeControlSec: TimeControlSec) => void;
   onJoinRoom: (code: string) => void;
@@ -67,7 +65,6 @@ export function MultiplayerLobby({
   autoJoinRoomCode = null,
   error,
   onBack,
-  onOpenServerSettings,
   onOpenAuth,
   onCreateRoom,
   onJoinRoom,
@@ -270,6 +267,7 @@ export function MultiplayerLobby({
 
           <div className="flex items-center justify-end gap-1.5">
             <span
+              data-testid="lobby-connection-badge"
               className={`hidden sm:inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold whitespace-nowrap ${
                 connectionMode === 'cloud'
                   ? 'bg-emerald-500/15 border-emerald-400/35 text-emerald-200'
@@ -281,18 +279,8 @@ export function MultiplayerLobby({
                   connectionMode === 'cloud' ? 'bg-emerald-400' : 'bg-sky-400'
                 }`}
               />
-              {connectionMode === 'cloud' ? t('common.cloudShort') : t('common.localPreview')}
+              {connectionMode === 'cloud' ? t('common.cloudConnected') : t('common.localPreview')}
             </span>
-
-            <button
-              type="button"
-              onClick={onOpenServerSettings}
-              aria-label={t('mp.serverSettingsAria')}
-              data-testid="server-url-btn"
-              className="inline-flex items-center justify-center w-8 h-8 rounded-full bg-white/10 hover:bg-white/16 border border-white/15 text-slate-200 transition-all duration-200 active:scale-[0.98] cursor-pointer"
-            >
-              <Settings className="w-4 h-4" />
-            </button>
           </div>
         </div>
       </header>
@@ -324,7 +312,7 @@ export function MultiplayerLobby({
                     connectionMode === 'cloud' ? 'bg-emerald-400' : 'bg-sky-400'
                   }`}
                 />
-                {connectionMode === 'cloud' ? 'D1' : t('common.localShort')}
+                {connectionMode === 'cloud' ? t('common.cloudShort') : t('common.localShort')}
               </span>
             </div>
           ) : (
