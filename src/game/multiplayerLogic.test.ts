@@ -13,6 +13,7 @@ import {
   CHAT_QUICK_REPLIES,
   computeRemainingClocks,
   createDefaultRoomMeta,
+  decodeBase64DataUrlToArrayBuffer,
   extractInviteRoomCodeFromSearch,
   formatChatTime,
   formatClockMs,
@@ -29,6 +30,8 @@ import {
   isValidRoomCode,
   mergeRoomChatMessages,
   mergeRoomVoiceNotes,
+  normalizeAudioBlobMimeType,
+  normalizeAudioDataUrlPrefix,
   normalizeRoomChatMessage,
   normalizeRoomCode,
   normalizeRoomMeta,
@@ -39,7 +42,10 @@ import {
   sanitizeAudioDataUrl,
   sanitizeChatText,
   selectSupportedAudioMimeType,
+  VOICE_AUDIO_BITRATE,
+  VOICE_MAX_DATA_URL_LENGTH,
   VOICE_MAX_NOTES,
+  VOICE_PREVIEW_BLOCKED_MS,
 } from './multiplayerLogic';
 import { normalizeServerUrl, validateServerUrl } from '../config/api';
 
@@ -284,7 +290,14 @@ test('chat sanitization, cooldown, normalization, deduplication, and formatting 
 });
 
 test('voice note MIME selection, audio data URL sanitization, 15-note cap, and unified timeline work cleanly', () => {
-  // MIME selection respects iOS/Android priority: audio/mp4 -> audio/webm;codecs=opus -> audio/webm -> ''
+  // MIME selection respects iOS Safari priority: mp4a.40.2 -> audio/mp4 -> audio/webm;codecs=opus -> audio/webm -> ''
+  assert.equal(VOICE_AUDIO_BITRATE, 24_000);
+  assert.equal(VOICE_MAX_DATA_URL_LENGTH, 800_000);
+  assert.equal(VOICE_PREVIEW_BLOCKED_MS, 8000);
+  assert.equal(
+    selectSupportedAudioMimeType((m) => m === 'audio/mp4;codecs=mp4a.40.2' || m === 'audio/mp4'),
+    'audio/mp4;codecs=mp4a.40.2'
+  );
   assert.equal(selectSupportedAudioMimeType((m) => m === 'audio/mp4' || m === 'audio/webm'), 'audio/mp4');
   assert.equal(
     selectSupportedAudioMimeType((m) => m === 'audio/webm;codecs=opus' || m === 'audio/webm'),
@@ -294,14 +307,41 @@ test('voice note MIME selection, audio data URL sanitization, 15-note cap, and u
   assert.equal(selectSupportedAudioMimeType(() => false), '');
   assert.equal(selectSupportedAudioMimeType(undefined), '');
 
+  // iOS Safari blob MIME normalization
+  assert.equal(normalizeAudioBlobMimeType(''), 'audio/mp4');
+  assert.equal(normalizeAudioBlobMimeType('video/mp4'), 'audio/mp4');
+  assert.equal(normalizeAudioBlobMimeType('video/mp4;codecs=mp4a.40.2'), 'audio/mp4');
+  assert.equal(normalizeAudioBlobMimeType('audio/mp4;codecs=mp4a.40.2'), 'audio/mp4');
+  assert.equal(normalizeAudioBlobMimeType('audio/webm;codecs=opus'), 'audio/webm;codecs=opus');
+
+  // Data URL prefix normalization (video/mp4 & application/octet-stream -> audio/mp4)
+  assert.equal(
+    normalizeAudioDataUrlPrefix('data:video/mp4;base64,AAAAIGZ0eXBpc29t'),
+    'data:audio/mp4;base64,AAAAIGZ0eXBpc29t'
+  );
+  assert.equal(
+    normalizeAudioDataUrlPrefix('data:application/octet-stream;base64,AAAAIGZ0eXBpc29t'),
+    'data:audio/mp4;base64,AAAAIGZ0eXBpc29t'
+  );
+
   const validWebm = 'data:audio/webm;codecs=opus;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAgD4AAAB9AQACABAAZGF0YQAAAAA=';
   const validMp4 = 'data:audio/mp4;base64,AAAAIGZ0eXBpc29tAAACAGlzb21pc28yYXZjMW1wNDE=';
+  const safariVideoMp4 = 'data:video/mp4;base64,AAAAIGZ0eXBpc29tAAACAGlzb21pc28yYXZjMW1wNDE=';
+  const safariOctet = 'data:application/octet-stream;base64,AAAAIGZ0eXBpc29tAAACAGlzb21pc28yYXZjMW1wNDE=';
   assert.equal(sanitizeAudioDataUrl(validWebm), validWebm);
   assert.equal(sanitizeAudioDataUrl(validMp4), validMp4);
+  assert.equal(sanitizeAudioDataUrl(safariVideoMp4), validMp4);
+  assert.equal(sanitizeAudioDataUrl(safariOctet), validMp4);
   assert.equal(sanitizeAudioDataUrl('data:text/html;base64,PHNjcmlwdD5hbGVydCgxKTwvc2NyaXB0Pg=='), null);
   assert.equal(sanitizeAudioDataUrl('javascript:alert(1)'), null);
   assert.equal(sanitizeAudioDataUrl('data:audio/webm;base64,not valid base64!'), null);
-  assert.equal(sanitizeAudioDataUrl('data:audio/webm;base64,' + 'A'.repeat(215_000), 210_000), null);
+  assert.equal(sanitizeAudioDataUrl('data:audio/webm;base64,' + 'A'.repeat(805_000), VOICE_MAX_DATA_URL_LENGTH), null);
+
+  // Base64 Data URL -> ArrayBuffer helper for Web Audio API fallback
+  const decoded = decodeBase64DataUrlToArrayBuffer('data:audio/wav;base64,UklGRg==');
+  assert.ok(decoded instanceof ArrayBuffer);
+  assert.equal(decoded.byteLength, 4);
+  assert.equal(decodeBase64DataUrlToArrayBuffer('invalid-url'), null);
 
   assert.equal(formatVoiceDuration(0), '0:00');
   assert.equal(formatVoiceDuration(450), '0:01');

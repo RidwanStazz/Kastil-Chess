@@ -182,14 +182,34 @@ export function PlayerStrip({
       {voicePreview && (
         <div
           key={voicePreview.id}
-          role="status"
+          role={voicePreview.blockedAutoplay && !voicePreview.isPlaying ? 'button' : 'status'}
+          tabIndex={voicePreview.blockedAutoplay && !voicePreview.isPlaying ? 0 : undefined}
           aria-live="polite"
           aria-label={t('voice.previewAria', {
             name: voicePreview.senderName,
             sec: Math.max(1, Math.round(voicePreview.durationMs / 1000)),
           })}
           data-testid="voice-floating-preview"
-          className="absolute top-full left-3 mt-1.5 z-40 max-w-[calc(100%-24px)] sm:max-w-[340px] inline-flex items-center gap-2 rounded-full backdrop-blur-xl bg-[#18233a]/94 border border-amber-300/55 px-3 py-1.5 shadow-[0_14px_32px_-8px_rgba(0,0,0,0.82)] animate-modal-pop"
+          onClick={
+            voicePreview.blockedAutoplay && !voicePreview.isPlaying && onClickVoicePreviewPlay
+              ? onClickVoicePreviewPlay
+              : undefined
+          }
+          onKeyDown={
+            voicePreview.blockedAutoplay && !voicePreview.isPlaying && onClickVoicePreviewPlay
+              ? (e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    onClickVoicePreviewPlay();
+                  }
+                }
+              : undefined
+          }
+          className={`absolute top-full left-3 mt-1.5 z-40 max-w-[calc(100%-24px)] sm:max-w-[340px] inline-flex items-center gap-2 rounded-full backdrop-blur-xl bg-[#18233a]/94 border border-amber-300/55 px-3 py-1.5 shadow-[0_14px_32px_-8px_rgba(0,0,0,0.82)] animate-modal-pop ${
+            voicePreview.blockedAutoplay && !voicePreview.isPlaying
+              ? 'cursor-pointer active:scale-[0.98] hover:border-amber-200/80'
+              : ''
+          }`}
         >
           <span className="inline-flex items-end gap-0.5 h-3.5 shrink-0" aria-hidden="true">
             <span
@@ -210,15 +230,20 @@ export function PlayerStrip({
           </span>
 
           <span className="text-[11px] font-semibold text-slate-100 whitespace-nowrap truncate">
-            {t('voice.opponentSpeaking', {
-              sec: Math.max(1, Math.round(voicePreview.durationMs / 1000)),
-            })}
+            {voicePreview.blockedAutoplay && !voicePreview.isPlaying
+              ? t('voice.newVoiceTapPlay')
+              : t('voice.opponentSpeaking', {
+                  sec: Math.max(1, Math.round(voicePreview.durationMs / 1000)),
+                })}
           </span>
 
           {onClickVoicePreviewPlay && (
             <button
               type="button"
-              onClick={onClickVoicePreviewPlay}
+              onClick={(e) => {
+                e.stopPropagation();
+                onClickVoicePreviewPlay();
+              }}
               data-testid="voice-preview-play-btn"
               className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-bold transition-all active:scale-[0.95] whitespace-nowrap shrink-0 cursor-pointer ${
                 voicePreview.blockedAutoplay && !voicePreview.isPlaying
@@ -227,7 +252,7 @@ export function PlayerStrip({
               }`}
             >
               {voicePreview.blockedAutoplay && !voicePreview.isPlaying ? (
-                <span>{t('voice.playVoiceBtn')}</span>
+                <Play className="w-3 h-3 fill-slate-950" />
               ) : voicePreview.isPlaying ? (
                 <>
                   <Pause className="w-3 h-3" />
@@ -389,6 +414,12 @@ export function PlayerStrip({
               aria-label={t('voice.holdAria')}
               title={t('voice.holdToTalkBtn')}
               data-testid="arena-voice-ptt-btn"
+              style={{
+                WebkitTouchCallout: 'none',
+                WebkitUserSelect: 'none',
+                userSelect: 'none',
+                touchAction: 'none',
+              }}
               className={`touch-none select-none inline-flex items-center justify-center w-8 h-8 sm:w-9 sm:h-9 rounded-xl border transition-all duration-150 cursor-pointer ${
                 isRecordingVoice
                   ? 'bg-rose-500/35 border-rose-300/80 text-rose-100 scale-105 shadow-[0_0_16px_rgba(244,63,94,0.55)]'

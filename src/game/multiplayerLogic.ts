@@ -25,13 +25,16 @@ export const CHAT_PREVIEW_DISPLAY_MS = 3500;
 export const CHAT_MAX_MESSAGES = 50;
 export const VOICE_MAX_DURATION_MS = 10_000;
 export const VOICE_MIN_DURATION_MS = 400;
-export const VOICE_MAX_DATA_URL_LENGTH = 210_000;
+export const VOICE_MAX_BLOB_BYTES = 600 * 1024;
+export const VOICE_MAX_DATA_URL_LENGTH = 800_000;
+export const VOICE_MAX_SERVER_DATA_URL_LENGTH = 850_000;
 export const VOICE_MAX_NOTES = 15;
 export const VOICE_COOLDOWN_MS = 1000;
-export const VOICE_AUDIO_BITRATE = 20_000;
+export const VOICE_AUDIO_BITRATE = 24_000;
 export const VOICE_PREVIEW_AUTOPLAY_MS = 4500;
-export const VOICE_PREVIEW_BLOCKED_MS = 7000;
+export const VOICE_PREVIEW_BLOCKED_MS = 8000;
 export const VOICE_PREFERRED_MIME_TYPES = [
+  'audio/mp4;codecs=mp4a.40.2',
   'audio/mp4',
   'audio/webm;codecs=opus',
   'audio/webm',
@@ -311,17 +314,37 @@ export function selectSupportedAudioMimeType(
   return '';
 }
 
+export function normalizeAudioBlobMimeType(rawMime: string | null | undefined): string {
+  const clean = typeof rawMime === 'string' ? rawMime.trim().toLowerCase() : '';
+  if (!clean || clean.includes('mp4') || clean.startsWith('video/')) {
+    return 'audio/mp4';
+  }
+  return clean;
+}
+
+export function normalizeAudioDataUrlPrefix(rawDataUrl: string): string {
+  const trimmed = rawDataUrl.trim();
+  const commaIdx = trimmed.indexOf(',');
+  if (commaIdx <= 0) return trimmed;
+  const header = trimmed.slice(0, commaIdx);
+  const payload = trimmed.slice(commaIdx + 1);
+  if (/^data:(?:video\/mp4|application\/octet-stream)(?:;[^,]*)?;base64$/i.test(header)) {
+    return `data:audio/mp4;base64,${payload}`;
+  }
+  return trimmed;
+}
+
 export function sanitizeAudioDataUrl(
   raw: unknown,
   maxLength: number = VOICE_MAX_DATA_URL_LENGTH
 ): string | null {
   if (typeof raw !== 'string') return null;
-  const trimmed = raw.trim();
-  if (trimmed.length < 32 || trimmed.length > maxLength) return null;
-  const commaIdx = trimmed.indexOf(',');
+  const normalized = normalizeAudioDataUrlPrefix(raw);
+  if (normalized.length < 32 || normalized.length > maxLength) return null;
+  const commaIdx = normalized.indexOf(',');
   if (commaIdx <= 0) return null;
-  const header = trimmed.slice(0, commaIdx);
-  const base64Payload = trimmed.slice(commaIdx + 1).replace(/\s+/g, '');
+  const header = normalized.slice(0, commaIdx);
+  const base64Payload = normalized.slice(commaIdx + 1).replace(/\s+/g, '');
   if (
     !/^data:audio\/(?:mp4|webm|ogg|mpeg|mp3|aac|wav|x-wav|x-m4a|3gpp)(?:;[a-z0-9=._+-]+)*;base64$/i.test(
       header
@@ -334,6 +357,32 @@ export function sanitizeAudioDataUrl(
   return `${header},${base64Payload}`;
 }
 
+export function decodeBase64DataUrlToArrayBuffer(dataUrl: string): ArrayBuffer | null {
+  if (typeof dataUrl !== 'string') return null;
+  const commaIdx = dataUrl.indexOf(',');
+  if (commaIdx <= 0) return null;
+  const base64 = dataUrl.slice(commaIdx + 1).replace(/\s+/g, '');
+  if (!base64) return null;
+  try {
+    let binary: string;
+    if (typeof atob === 'function') {
+      binary = atob(base64);
+    } else if (typeof Buffer !== 'undefined') {
+      const buf = Buffer.from(base64, 'base64');
+      return buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength);
+    } else {
+      return null;
+    }
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+    return bytes.buffer;
+  } catch {
+    return null;
+  }
+}
+
 export function normalizeRoomVoiceNote(raw: unknown): RoomVoiceNote | null {
   if (!raw || typeof raw !== 'object') return null;
   const r = raw as Record<string, unknown>;
@@ -341,7 +390,10 @@ export function normalizeRoomVoiceNote(raw: unknown): RoomVoiceNote | null {
   const roomRaw = r.roomCode ?? r.room_code;
   const senderIdRaw = r.senderId ?? r.sender_id;
   const senderNameRaw = r.senderName ?? r.sender_name;
-  const audioData = sanitizeAudioDataUrl(r.audioData ?? r.audio_data, 220_000);
+  const audioData = sanitizeAudioDataUrl(
+    r.audioData ?? r.audio_data,
+    VOICE_MAX_SERVER_DATA_URL_LENGTH
+  );
   const durationRaw = Number(r.durationMs ?? r.duration_ms);
   const createdAt = Number(r.createdAt ?? r.created_at);
 

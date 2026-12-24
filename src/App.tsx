@@ -78,11 +78,12 @@ import {
   LOW_TIME_WARNING_MS,
   mergeRoomChatMessages,
   mergeRoomVoiceNotes,
-  sanitizeAudioDataUrl,
   VOICE_COOLDOWN_MS,
   VOICE_PREVIEW_AUTOPLAY_MS,
   VOICE_PREVIEW_BLOCKED_MS,
 } from './game/multiplayerLogic';
+import { detectIsIOSDevice } from './game/pwaInstallLogic';
+import { voiceAudioPlayer } from './game/voiceAudioPlayer';
 import {
   applyCampaignMatchResult,
   getCampaignSummaryStats,
@@ -328,13 +329,23 @@ export default function App() {
     isPlaying: boolean;
     blockedAutoplay: boolean;
   } | null>(null);
+  const [isVoiceAudioUnlocked, setIsVoiceAudioUnlocked] = useState<boolean>(() =>
+    voiceAudioPlayer.isUnlocked()
+  );
+  const [isIOSDevice] = useState<boolean>(() => {
+    if (typeof navigator === 'undefined') return false;
+    return detectIsIOSDevice(navigator.userAgent || '', navigator.maxTouchPoints || 0);
+  });
   const lastSentVoiceAtRef = useRef<number | null>(null);
   const voiceCooldownTimerRef = useRef<number | null>(null);
   const voicePreviewTimerRef = useRef<number | null>(null);
   const seenOpponentVoiceIdsRef = useRef<Set<string>>(new Set());
   const voiceInitializedRoomRef = useRef<string | null>(null);
-  const activeAudioRef = useRef<HTMLAudioElement | null>(null);
   const cancelVoiceRecorderRef = useRef<() => void>(() => {});
+
+  useEffect(() => {
+    return voiceAudioPlayer.subscribeUnlock(setIsVoiceAudioUnlocked);
+  }, []);
 
   const [lastSelectedStageId, setLastSelectedStageId] = useState(1);
   const [mobileHistoryOpen, setMobileHistoryOpen] = useState(false);
@@ -395,17 +406,7 @@ export default function App() {
   }, []);
 
   const stopVoicePlayback = useCallback(() => {
-    const active = activeAudioRef.current;
-    if (active) {
-      try {
-        active.pause();
-        active.removeAttribute('src');
-        active.load();
-      } catch {
-        // Ignore audio element teardown issues
-      }
-      activeAudioRef.current = null;
-    }
+    voiceAudioPlayer.stop();
     setPlayingVoiceId(null);
     setPlayingProgress(0);
     setVoicePreview((prev) => (prev ? { ...prev, isPlaying: false } : prev));
@@ -814,6 +815,23 @@ export default function App() {
   });
   gameRef.current = game;
 
+  // Dual-unlock HTMLAudioElement & AudioContext on first touch/click inside Multiplayer Arena
+  useEffect(() => {
+    if (screen !== 'playing' || game.mode !== 'online' || !activeRoom) return;
+    if (isVoiceAudioUnlocked) return;
+
+    const handleFirstGesture = () => {
+      voiceAudioPlayer.unlockAudioForIOS();
+    };
+
+    document.addEventListener('touchstart', handleFirstGesture, { passive: true });
+    document.addEventListener('pointerdown', handleFirstGesture, { passive: true });
+    return () => {
+      document.removeEventListener('touchstart', handleFirstGesture);
+      document.removeEventListener('pointerdown', handleFirstGesture);
+    };
+  }, [activeRoom, game.mode, isVoiceAudioUnlocked, screen]);
+
   // Auto-save finished match record (Campaign, Pass & Play, Multiplayer Online)
   useEffect(() => {
     if (game.phase !== 'gameover' || !game.gameEndSnapshot) {
@@ -993,13 +1011,10 @@ export default function App() {
 
   const playVoiceNote = useCallback(
     (note: RoomVoiceNote, isAutoPlayAttempt = false) => {
-      const safeAudio = sanitizeAudioDataUrl(note.audioData, 220_000);
-      if (!safeAudio || typeof Audio === 'undefined') return;
+      if (!isAutoPlayAttempt) {
+        voiceAudioPlayer.unlockAudioForIOS();
+      }
 
-      stopVoicePlayback();
-
-      const audio = new Audio(safeAudio);
-      activeAudioRef.current = audio;
       setPlayingVoiceId(note.id);
       setPlayingProgress(0);
       setVoicePreview((prev) =>
@@ -1008,69 +1023,33 @@ export default function App() {
           : prev
       );
 
-      const updateProgress = () => {
-        if (activeAudioRef.current !== audio) return;
-        const duration =
-          Number.isFinite(audio.duration) && audio.duration > 0
-            ? audio.duration
-            : note.durationMs / 1000;
-        if (duration > 0) {
-          setPlayingProgress(Math.min(1, Math.max(0, audio.currentTime / duration)));
-        }
-      };
-
-      const finishPlayback = () => {
-        if (activeAudioRef.current !== audio) return;
-        activeAudioRef.current = null;
-        setPlayingVoiceId(null);
-        setPlayingProgress(0);
-        setVoicePreview((prev) => (prev && prev.id === note.id ? { ...prev, isPlaying: false } : prev));
-        scheduleVoicePreviewClear(note.id, 1200);
-      };
-
-      audio.addEventListener('timeupdate', updateProgress);
-      audio.addEventListener('ended', finishPlayback);
-      audio.addEventListener('error', finishPlayback);
-
-      try {
-        const playResult = audio.play();
-        if (playResult && typeof playResult.then === 'function') {
-          playResult
-            .then(() => {
-              scheduleVoicePreviewClear(
-                note.id,
-                Math.max(VOICE_PREVIEW_AUTOPLAY_MS, note.durationMs + 1500)
-              );
-            })
-            .catch(() => {
-              if (activeAudioRef.current === audio) {
-                activeAudioRef.current = null;
-              }
-              setPlayingVoiceId(null);
-              setPlayingProgress(0);
-              if (isAutoPlayAttempt) {
-                setVoicePreview({
-                  id: note.id,
-                  senderName: note.senderName,
-                  durationMs: note.durationMs,
-                  isPlaying: false,
-                  blockedAutoplay: true,
-                });
-                scheduleVoicePreviewClear(note.id, VOICE_PREVIEW_BLOCKED_MS);
-              } else {
-                setVoicePreview((prev) =>
-                  prev && prev.id === note.id ? { ...prev, isPlaying: false } : prev
-                );
-              }
-            });
-        }
-      } catch {
-        if (activeAudioRef.current === audio) {
-          activeAudioRef.current = null;
-        }
-        setPlayingVoiceId(null);
-        setPlayingProgress(0);
-        if (isAutoPlayAttempt) {
+      void voiceAudioPlayer.play(note.audioData, note.durationMs, isAutoPlayAttempt, {
+        onStart: () => {
+          setPlayingVoiceId(note.id);
+          setVoicePreview((prev) =>
+            prev && prev.id === note.id
+              ? { ...prev, isPlaying: true, blockedAutoplay: false }
+              : prev
+          );
+          scheduleVoicePreviewClear(
+            note.id,
+            Math.max(VOICE_PREVIEW_AUTOPLAY_MS, note.durationMs + 1500)
+          );
+        },
+        onProgress: (progress) => {
+          setPlayingProgress(progress);
+        },
+        onEnded: () => {
+          setPlayingVoiceId(null);
+          setPlayingProgress(0);
+          setVoicePreview((prev) =>
+            prev && prev.id === note.id ? { ...prev, isPlaying: false } : prev
+          );
+          scheduleVoicePreviewClear(note.id, 1200);
+        },
+        onBlocked: () => {
+          setPlayingVoiceId(null);
+          setPlayingProgress(0);
           setVoicePreview({
             id: note.id,
             senderName: note.senderName,
@@ -1079,10 +1058,17 @@ export default function App() {
             blockedAutoplay: true,
           });
           scheduleVoicePreviewClear(note.id, VOICE_PREVIEW_BLOCKED_MS);
-        }
-      }
+        },
+        onError: () => {
+          setPlayingVoiceId(null);
+          setPlayingProgress(0);
+          setVoicePreview((prev) =>
+            prev && prev.id === note.id ? { ...prev, isPlaying: false } : prev
+          );
+        },
+      });
     },
-    [scheduleVoicePreviewClear, stopVoicePlayback]
+    [scheduleVoicePreviewClear]
   );
 
   const handleTogglePlayVoice = useCallback(
@@ -2090,14 +2076,22 @@ export default function App() {
     showSessionExpiredToast(t('voice.tooShortToast'));
   }, [showSessionExpiredToast, t]);
 
+  const handleVoiceMicReady = useCallback(() => {
+    showSessionExpiredToast(t('voice.micReadyToast'));
+  }, [showSessionExpiredToast, t]);
+
   const handleVoiceRecorderError = useCallback(
-    (reason: VoiceRecorderErrorReason) => {
+    (reason: VoiceRecorderErrorReason, detail?: string) => {
       if (reason === 'permission_denied') {
         showSessionExpiredToast(t('voice.permissionDeniedToast'));
       } else if (reason === 'too_large') {
         showSessionExpiredToast(t('voice.tooLargeToast'));
+      } else if (reason === 'empty') {
+        showSessionExpiredToast(t('voice.emptyRecordingToast'));
       } else if (reason === 'unsupported') {
         showSessionExpiredToast(t('voice.unsupportedToast'));
+      } else if (detail) {
+        showSessionExpiredToast(t('voice.sendFailedWithReason', { reason: detail }));
       } else {
         showSessionExpiredToast(t('voice.sendFailedToast'));
       }
@@ -2111,11 +2105,13 @@ export default function App() {
       void handleSendVoiceNote(audioDataUrl, durationMs);
     },
     onTooShort: handleVoiceTooShort,
+    onMicReady: handleVoiceMicReady,
     onError: handleVoiceRecorderError,
   });
   cancelVoiceRecorderRef.current = voiceRecorder.cancelHold;
 
   const handleClickVoicePreviewPlay = useCallback(() => {
+    voiceAudioPlayer.unlockAudioForIOS();
     if (!voicePreview) return;
     const matched = voiceNotesRef.current.find((n) => n.id === voicePreview.id);
     if (matched) {
@@ -2984,6 +2980,25 @@ export default function App() {
                 : 'lg:max-w-[min(calc(100dvh-265px),640px)]'
             }`}
           >
+            {isOnlineMode &&
+              activeRoom &&
+              isIOSDevice &&
+              !isVoiceAudioUnlocked &&
+              autoPlayVoice &&
+              !chatMuted && (
+                <div className="flex justify-center">
+                  <button
+                    type="button"
+                    onClick={() => voiceAudioPlayer.unlockAudioForIOS()}
+                    data-testid="ios-voice-unlock-pill"
+                    aria-label={t('voice.iosUnlockAria')}
+                    className="inline-flex items-center gap-1.5 rounded-full backdrop-blur-md bg-white/[0.08] hover:bg-white/[0.15] border border-amber-300/35 px-3 py-1 text-[11px] font-medium text-amber-200 shadow-sm transition-all active:scale-[0.97] cursor-pointer"
+                  >
+                    <span>{t('voice.iosUnlockPill')}</span>
+                  </button>
+                </div>
+              )}
+
             {renderPlayerStrip(topColor)}
 
             {/* Floating iOS Frosted Glass Draw Offer Banner */}

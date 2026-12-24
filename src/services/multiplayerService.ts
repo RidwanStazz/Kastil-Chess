@@ -21,6 +21,7 @@ import {
   sanitizeChatText,
   SIMULATED_CHAT_REPLIES,
   VOICE_MAX_NOTES,
+  VOICE_MAX_SERVER_DATA_URL_LENGTH,
   VOICE_MIN_DURATION_MS,
 } from '../game/multiplayerLogic';
 import { resolveUnauthorizedAction } from '../game/accountLogic';
@@ -1362,13 +1363,31 @@ export async function sendRoomVoice(
   clientNoteId?: string
 ): Promise<RoomApiResult> {
   const code = normalizeRoomCode(roomCode);
-  const cleanAudio = sanitizeAudioDataUrl(audioDataRaw, 220_000);
+  const cleanAudio = sanitizeAudioDataUrl(audioDataRaw, VOICE_MAX_SERVER_DATA_URL_LENGTH);
   const durationMs = Math.min(10500, Math.round(Number(durationMsRaw) || 0));
 
-  if (!isValidRoomCode(code) || !cleanAudio || durationMs < VOICE_MIN_DURATION_MS) {
+  if (!isValidRoomCode(code)) {
     return {
       ok: false,
-      error: 'Data voice note tidak valid.',
+      error: 'Kode room tidak valid.',
+      connectionMode: getConnectionMode(),
+    };
+  }
+  if (!cleanAudio) {
+    const tooLarge =
+      typeof audioDataRaw === 'string' && audioDataRaw.length > VOICE_MAX_SERVER_DATA_URL_LENGTH;
+    return {
+      ok: false,
+      error: tooLarge
+        ? 'Ukuran rekaman suara melebihi batas maksimal.'
+        : 'Format rekaman suara tidak didukung.',
+      connectionMode: getConnectionMode(),
+    };
+  }
+  if (durationMs < VOICE_MIN_DURATION_MS) {
+    return {
+      ok: false,
+      error: 'Durasi rekaman suara terlalu singkat.',
       connectionMode: getConnectionMode(),
     };
   }

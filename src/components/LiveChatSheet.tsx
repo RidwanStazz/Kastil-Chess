@@ -394,6 +394,12 @@ export function LiveChatSheet({
               aria-label={t('voice.holdAria')}
               title={t('voice.holdToTalkBtn')}
               data-testid="chat-voice-ptt-btn"
+              style={{
+                WebkitTouchCallout: 'none',
+                WebkitUserSelect: 'none',
+                userSelect: 'none',
+                touchAction: 'none',
+              }}
               className={`touch-none select-none inline-flex items-center justify-center w-9 h-9 rounded-full border shrink-0 transition-all cursor-pointer ${
                 isRecordingVoice
                   ? 'bg-rose-500/40 border-rose-300/80 text-rose-100 scale-105 shadow-[0_0_16px_rgba(244,63,94,0.55)]'

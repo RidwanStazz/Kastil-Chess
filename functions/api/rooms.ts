@@ -12,7 +12,7 @@ const CHAT_COOLDOWN_MS = 1000;
 const CHAT_MAX_LENGTH = 200;
 const CHAT_FETCH_LIMIT = 50;
 const VOICE_COOLDOWN_MS = 1000;
-const VOICE_MAX_DATA_URL_LENGTH = 220000;
+const VOICE_MAX_DATA_URL_LENGTH = 850000;
 const VOICE_MIN_DURATION_MS = 400;
 const VOICE_MAX_DURATION_MS = 10500;
 const VOICE_FETCH_LIMIT = 15;
@@ -247,8 +247,11 @@ function sanitizeAudioDataUrl(raw: unknown): string | null {
   if (trimmed.length < 32 || trimmed.length > VOICE_MAX_DATA_URL_LENGTH) return null;
   const commaIdx = trimmed.indexOf(',');
   if (commaIdx <= 0) return null;
-  const header = trimmed.slice(0, commaIdx);
+  let header = trimmed.slice(0, commaIdx);
   const base64Payload = trimmed.slice(commaIdx + 1).replace(/\s+/g, '');
+  if (/^data:video\/mp4(?:;[a-z0-9=._+-]+)*;base64$/i.test(header)) {
+    header = 'data:audio/mp4;base64';
+  }
   if (
     !/^data:audio\/(?:mp4|webm|ogg|mpeg|mp3|aac|wav|x-wav|x-m4a|3gpp)(?:;[a-z0-9=._+-]+)*;base64$/i.test(
       header
